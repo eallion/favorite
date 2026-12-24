@@ -2,10 +2,10 @@ import React from 'react';
 import { useConfigContext } from '../../contexts/ConfigContext';
 
 export function Footer() {
-  const { ai, website } = useConfigContext();
+  const { site, website } = useConfigContext();
   const currentYear = new Date().getFullYear() || 2026;
 
-  const siteName = ai?.websiteTitle?.trim() || ai?.navigationName?.trim() || ai?.sidebarNavigationName?.trim();
+  const siteName = site?.siteTitle?.trim() || site?.navigationName?.trim() || site?.sidebarName?.trim();
 
   const icp = website?.icp?.trim();
   const mps = website?.mps?.trim();

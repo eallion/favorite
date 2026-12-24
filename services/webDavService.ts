@@ -1,49 +1,61 @@
+import { Category, LinkItem, WebDavConfig, SearchConfig, AIConfig } from '../types';
+import { runWebdav } from '../src/api/webdav';
 
-import { Category, LinkItem, WebDavConfig, SearchConfig, AIConfig } from "../types";
-
-// Helper to call our Cloudflare Proxy
-// This solves the CORS issue by delegating the request to the backend
-const callWebDavProxy = async (operation: 'check' | 'upload' | 'download', config: WebDavConfig, payload?: any) => {
-    try {
-        const response = await fetch('/api/webdav', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                operation,
-                config,
-                payload
-            })
-        });
-        
-        if (!response.ok) {
-            console.error(`WebDAV Proxy Error: ${response.status}`);
-            return null;
-        }
-        
-        return await response.json();
-    } catch (e) {
-        console.error("WebDAV Proxy Network Error", e);
-        return null;
-    }
+export interface BackupPayload {
+  links: LinkItem[];
+  categories: Category[];
+  searchConfig?: SearchConfig;
+  aiConfig?: AIConfig;
+  config?: Record<string, unknown> | null;
+  uploadedIcons?: Array<{ key: string; platform: 'edgeone' | 'cloudflare'; data: string }>;
+  includeIcons?: boolean;
+  version?: string;
+  createdAt?: string;
 }
 
 export const checkWebDavConnection = async (config: WebDavConfig): Promise<boolean> => {
-    if (!config.url || !config.username || !config.password) return false;
-    const result = await callWebDavProxy('check', config);
+  if (!config.url || !config.username) return false;
+  try {
+    const result = await runWebdav({
+      operation: 'check',
+      config: { url: config.url, username: config.username, enabled: config.enabled },
+    });
     return result?.success === true;
+  } catch (error) {
+    console.error('WebDAV check failed:', error);
+    return false;
+  }
 };
 
-export const uploadBackup = async (config: WebDavConfig, data: { links: LinkItem[], categories: Category[], searchConfig?: SearchConfig, aiConfig?: AIConfig }): Promise<boolean> => {
-    const result = await callWebDavProxy('upload', config, data);
+export const uploadBackup = async (
+  config: WebDavConfig,
+  data: BackupPayload,
+): Promise<boolean> => {
+  try {
+    const result = await runWebdav({
+      operation: 'upload',
+      config: { url: config.url, username: config.username, enabled: config.enabled },
+      payload: data,
+    });
     return result?.success === true;
+  } catch (error) {
+    console.error('WebDAV upload failed:', error);
+    return false;
+  }
 };
 
-export const downloadBackup = async (config: WebDavConfig): Promise<{ links: LinkItem[], categories: Category[], searchConfig?: SearchConfig, aiConfig?: AIConfig } | null> => {
-    const result = await callWebDavProxy('download', config);
-    
-    // Check if the result looks like valid backup data
+export const downloadBackup = async (config: WebDavConfig): Promise<BackupPayload | null> => {
+  try {
+    const result = await runWebdav({
+      operation: 'download',
+      config: { url: config.url, username: config.username, enabled: config.enabled },
+    });
     if (result && Array.isArray(result.links) && Array.isArray(result.categories)) {
-        return result as { links: LinkItem[], categories: Category[], searchConfig?: SearchConfig, aiConfig?: AIConfig };
+      return result as BackupPayload;
     }
     return null;
+  } catch (error) {
+    console.error('WebDAV download failed:', error);
+    return null;
+  }
 };

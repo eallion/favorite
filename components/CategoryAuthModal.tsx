@@ -7,23 +7,34 @@ interface CategoryAuthModalProps {
   onClose: () => void;
   category: Category | null;
   onUnlock: (categoryId: string) => void;
+  onVerify: (password: string) => Promise<boolean>;
 }
 
-const CategoryAuthModal: React.FC<CategoryAuthModalProps> = ({ isOpen, onClose, category, onUnlock }) => {
+const CategoryAuthModal: React.FC<CategoryAuthModalProps> = ({ isOpen, onClose, category, onUnlock, onVerify }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [isChecking, setIsChecking] = useState(false);
 
   if (!isOpen || !category) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password === category.password) {
+    if (!password || isChecking) return;
+    setIsChecking(true);
+    setError('');
+    try {
+      const ok = await onVerify(password);
+      if (ok) {
         onUnlock(category.id);
         setPassword('');
-        setError('');
         onClose();
-    } else {
+      } else {
         setError('密码错误');
+      }
+    } catch {
+      setError('验证失败，请重试');
+    } finally {
+      setIsChecking(false);
     }
   };
 
@@ -64,10 +75,10 @@ const CategoryAuthModal: React.FC<CategoryAuthModalProps> = ({ isOpen, onClose, 
 
           <button
             type="submit"
-            disabled={!password}
-            className="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 px-4 rounded-xl transition-colors shadow-lg shadow-amber-500/30 flex items-center justify-center gap-2"
+            disabled={!password || isChecking}
+            className="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 px-4 rounded-xl transition-colors shadow-lg shadow-amber-500/30 flex items-center justify-center gap-2 disabled:opacity-50"
           >
-            解锁 <ArrowRight size={18} />
+            {isChecking ? <Loader2 size={18} className="animate-spin" /> : <>解锁 <ArrowRight size={18} /></>}
           </button>
         </form>
       </div>

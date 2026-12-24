@@ -4,13 +4,20 @@ import { Category } from '../types';
 import Icon from './Icon';
 import IconSelector from './IconSelector';
 import CategoryActionAuthModal from './CategoryActionAuthModal';
+import { useConfirm } from './ConfirmDialog';
+import { toast } from './Toast';
+import { useConfigContext } from '../src/contexts/ConfigContext';
+import { useAuthContext } from '../src/contexts/AuthContext';
+import { getCategoryPathLabel, getDescendantIds } from '../src/utils/categoryTree';
+
+type EditableCategory = Category & { password?: string; clearPassword?: boolean };
 
 interface CategoryManagerModalProps {
   isOpen: boolean;
   onClose: () => void;
   categories: Category[];
-  onUpdateCategories: (newCategories: Category[]) => void;
-  onDeleteCategory: (id: string) => void;
+  onUpdateCategories: (newCategories: EditableCategory[]) => void | Promise<void>;
+  onDeleteCategory: (id: string) => void | Promise<void>;
   onVerifyPassword?: (password: string) => Promise<boolean>;
 }
 
@@ -22,10 +29,18 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   onDeleteCategory,
   onVerifyPassword
 }) => {
+  const confirm = useConfirm();
+  const { features, saveAll, setFeatures } = useConfigContext();
+  const { user } = useAuthContext();
+  const canEditGlobalSettings = user?.role === 'admin';
+
   // 本地编辑状态 - 不直接修改原始数据
-  const [localCategories, setLocalCategories] = useState<Category[]>([]);
+  const [localCategories, setLocalCategories] = useState<EditableCategory[]>([]);
   const [hasChanges, setHasChanges] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [defaultExpandDepth, setDefaultExpandDepth] = useState<number>(() =>
+    Number(features?.categoryDefaultExpandDepth ?? 0),
+  );
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -59,6 +74,27 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     }
   }, [isOpen, categories]);
 
+  useEffect(() => {
+    if (isOpen) {
+      setDefaultExpandDepth(Number(features?.categoryDefaultExpandDepth ?? 0));
+    }
+  }, [isOpen, features?.categoryDefaultExpandDepth]);
+
+  const handleDefaultExpandChange = async (value: number) => {
+    if (!canEditGlobalSettings) return;
+    const previous = defaultExpandDepth;
+    setDefaultExpandDepth(value);
+    const nextFeatures = { ...features, categoryDefaultExpandDepth: value };
+    try {
+      await saveAll({ features: nextFeatures });
+      setFeatures(nextFeatures);
+      toast.success('默认展开设置已保存');
+    } catch (error: any) {
+      setDefaultExpandDepth(previous);
+      toast.error(error?.message || '保存默认展开设置失败');
+    }
+  };
+
   if (!isOpen) return null;
 
   // 获取顶级分类
@@ -66,22 +102,14 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     return localCategories.filter(cat => !cat.isSubcategory && !cat.parentId);
   };
 
-  // 获取可选择的父分类
+  // 获取可选择的父分类（支持多级，排除自身及后代）
   const getParentOptions = (excludeId?: string) => {
-    return localCategories.filter(cat => {
-      if (cat.id === excludeId) return false;
-      if (cat.isSubcategory || cat.parentId) return false;
-      if (excludeId) {
-        const isDescendant = (parentId: string, childId: string): boolean => {
-          const parent = localCategories.find(c => c.id === parentId);
-          if (!parent) return false;
-          if (parent.parentId === childId) return true;
-          return parent.parentId ? isDescendant(parent.parentId, childId) : false;
-        };
-        return !isDescendant(cat.id, excludeId);
-      }
-      return true;
-    });
+    const excluded = new Set<string>();
+    if (excludeId) {
+      excluded.add(excludeId);
+      for (const id of getDescendantIds(localCategories, excludeId)) excluded.add(id);
+    }
+    return localCategories.filter(cat => !excluded.has(cat.id));
   };
 
   // 标记有改动
@@ -115,30 +143,45 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     markChanged(newCats);
   };
 
-  // 保存到服务器（按 weight 排序）
+  // 保存到服务器（按 weight 递归排序，支持多级分类）
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      // 分别对一级分类和二级分类按 weight 排序
-      const topLevel = localCategories
-        .filter(c => !c.isSubcategory && !c.parentId)
-        .sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0));
-      const subs = localCategories
-        .filter(c => c.isSubcategory || c.parentId)
-        .sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0));
-
-      // 合并：一级分类后紧跟其子分类
-      const sorted: Category[] = [];
-      for (const cat of topLevel) {
-        sorted.push(cat);
-        const children = subs.filter(s => s.parentId === cat.id);
-        sorted.push(...children);
+      const validIds = new Set(localCategories.map(c => c.id));
+      const childrenByParent = new Map<string, EditableCategory[]>();
+      const roots: EditableCategory[] = [];
+      for (const cat of localCategories) {
+        const parentId =
+          cat.parentId && cat.parentId !== cat.id && validIds.has(cat.parentId)
+            ? cat.parentId
+            : null;
+        if (parentId) {
+          const list = childrenByParent.get(parentId) || [];
+          list.push(cat);
+          childrenByParent.set(parentId, list);
+        } else {
+          roots.push(cat);
+        }
       }
-      // 没有父分类的子分类（孤儿）
-      const orphans = subs.filter(s => !topLevel.some(t => t.id === s.parentId));
-      sorted.push(...orphans);
+      const sortByWeight = (list: EditableCategory[]) =>
+        [...list].sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0));
 
-      onUpdateCategories(sorted);
+      const sorted: Category[] = [];
+      const visited = new Set<string>();
+      const visit = (cat: EditableCategory) => {
+        if (visited.has(cat.id)) return;
+        visited.add(cat.id);
+        sorted.push(cat);
+        for (const child of sortByWeight(childrenByParent.get(cat.id) || [])) {
+          visit(child);
+        }
+      };
+      for (const root of sortByWeight(roots)) visit(root);
+      for (const cat of localCategories) {
+        if (!visited.has(cat.id)) visit(cat);
+      }
+
+      await onUpdateCategories(sorted);
       setHasChanges(false);
       onClose();
     } catch (e) {
@@ -168,19 +211,22 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     setIsAuthModalOpen(true);
   };
 
-  const handleDeleteClick = (cat: Category) => {
+  const handleDeleteClick = async (cat: Category) => {
     if (!onVerifyPassword || hasVerifiedPermissions) {
-      if (confirm(`确定删除"${cat.name}"分类吗？该分类下的书签将移动到"常用推荐"。`)) {
-        const newCats = localCategories.filter(c => c.id !== cat.id);
-        markChanged(newCats);
-      }
+      const ok = await confirm({
+        title: '删除分类',
+        description: `确定删除“${cat.name}”分类吗？该分类下的链接将移动到“常用推荐”。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (ok) markChanged(localCategories.filter(c => c.id !== cat.id));
       return;
     }
     setPendingAction({ type: 'delete', categoryId: cat.id, categoryName: cat.name });
     setIsAuthModalOpen(true);
   };
 
-  const handleAuthSuccess = () => {
+  const handleAuthSuccess = async () => {
     if (!pendingAction) return;
     setHasVerifiedPermissions(true);
 
@@ -189,8 +235,14 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
       if (cat) startEdit(cat);
     } else if (pendingAction.type === 'delete') {
       const cat = localCategories.find(c => c.id === pendingAction.categoryId);
-      if (cat && confirm(`确定删除"${cat.name}"分类吗？`)) {
-        markChanged(localCategories.filter(c => c.id !== cat.id));
+      if (cat) {
+        const ok = await confirm({
+          title: '删除分类',
+          description: `确定删除“${cat.name}”分类吗？该分类下的链接将移动到“常用推荐”。`,
+          confirmText: '删除',
+          danger: true,
+        });
+        if (ok) markChanged(localCategories.filter(c => c.id !== cat.id));
       }
     }
     setPendingAction(null);
@@ -204,7 +256,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   const startEdit = (cat: Category) => {
     setEditingId(cat.id);
     setEditName(cat.name);
-    setEditPassword(cat.password || '');
+    setEditPassword('');
     setEditIcon(cat.icon);
     setEditParentId(cat.parentId || '');
     setEditWeight(cat.weight ?? 0);
@@ -218,7 +270,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
           ...c,
           name: editName.trim(),
           icon: editIcon,
-          password: editPassword.trim() || undefined,
+          ...(editPassword.trim() ? { password: editPassword.trim() } : {}),
           parentId: editParentId || undefined,
           isSubcategory: !!editParentId,
           weight: editWeight,
@@ -234,7 +286,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   const handleAdd = () => {
     if (!newCatName.trim()) return;
     const maxWeight = Math.max(0, ...localCategories.map(c => c.weight ?? 0));
-    const newCat: Category = {
+    const newCat: EditableCategory = {
       id: Date.now().toString(),
       name: newCatName.trim(),
       icon: newCatIcon,
@@ -279,6 +331,28 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
             </button>
           </div>
 
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+            <div className="min-w-0">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">默认展开层级</span>
+              <p className="text-xs text-slate-400">控制侧边栏多级分类的默认展开深度</p>
+            </div>
+            <select
+              value={defaultExpandDepth}
+              onChange={(e) => handleDefaultExpandChange(Number(e.target.value))}
+              disabled={!canEditGlobalSettings}
+              title={canEditGlobalSettings ? undefined : '仅管理员可修改'}
+              className="shrink-0 p-1.5 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white outline-none disabled:opacity-50"
+              aria-label="默认展开层级"
+            >
+              <option value={0}>不展开</option>
+              <option value={1}>展开二级</option>
+              <option value={2}>展开三级</option>
+              <option value={3}>展开四级</option>
+              <option value={4}>展开五级</option>
+              <option value={-1}>展开全部</option>
+            </select>
+          </div>
+
           <div className="flex-1 overflow-y-auto p-4 space-y-2">
             {(() => {
               const topLevelCategories = localCategories
@@ -297,7 +371,10 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
                 return (
                   <React.Fragment key={category.id}>
-                    <div className={`flex flex-col p-3 bg-slate-50 dark:bg-slate-700/50 rounded-lg group gap-2 ${level > 0 ? 'ml-6' : ''}`}>
+                    <div
+                      className="flex flex-col p-3 bg-slate-50 dark:bg-slate-700/50 rounded-lg group gap-2"
+                      style={level > 0 ? { marginLeft: `${level * 20}px` } : undefined}
+                    >
                       <div className="flex items-center gap-2">
                         <div className="flex flex-col gap-1 mr-2">
                           <button
@@ -343,7 +420,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                                 >
                                   <option value="">顶级分类</option>
                                   {getParentOptions(category.id).map(parent => (
-                                    <option key={parent.id} value={parent.id}>作为 "{parent.name}" 的子分类</option>
+                                    <option key={parent.id} value={parent.id}>作为 "{getCategoryPathLabel(localCategories, parent.id)}" 的子分类</option>
                                   ))}
                                 </select>
                               </div>
@@ -354,7 +431,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                                   value={editPassword}
                                   onChange={(e) => setEditPassword(e.target.value)}
                                   className="flex-1 p-1.5 px-2 text-sm rounded border border-blue-500 dark:bg-slate-800 dark:text-white outline-none"
-                                  placeholder="密码（可选）"
+                                  placeholder="新密码（留空则不修改）"
                                 />
                               </div>
                               <div className="flex items-center gap-2">
@@ -371,12 +448,12 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                             </div>
                           ) : (
                             <div className="flex items-center gap-2">
-                              {category.isSubcategory && (
+                              {level > 0 && (
                                 <div className="w-2 border-l-2 border-slate-300 dark:border-slate-600 ml-2"></div>
                               )}
                               <Icon name={category.icon} size={16} />
                               <span className="font-medium dark:text-slate-200 truncate">
-                                {category.isSubcategory && <span className="text-slate-400 mr-1">└</span>}
+                                {level > 0 && <span className="text-slate-400 mr-1">└</span>}
                                 {category.name}
                                 {category.id === 'common' && (
                                   <span className="ml-2 text-xs text-slate-400">(默认分类，不可编辑)</span>
@@ -385,7 +462,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                               <span className="text-xs text-slate-400 bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded">
                                 w:{category.weight ?? 0}
                               </span>
-                              {category.password && <Lock size={12} className="text-slate-400" />}
+                              {category.hasPassword && <Lock size={12} className="text-slate-400" />}
                             </div>
                           )}
                         </div>
@@ -453,7 +530,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                 >
                   <option value="">顶级分类</option>
                   {getParentOptions().map(parent => (
-                    <option key={parent.id} value={parent.id}>作为 "{parent.name}" 的子分类</option>
+                    <option key={parent.id} value={parent.id}>作为 "{getCategoryPathLabel(localCategories, parent.id)}" 的子分类</option>
                   ))}
                 </select>
               </div>

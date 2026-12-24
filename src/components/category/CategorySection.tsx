@@ -1,8 +1,8 @@
 import React from 'react';
 import { DndContext, closestCenter, DragEndEvent, SensorDescriptor } from '@dnd-kit/core';
 import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
-import { LinkItem, Category, ViewMode } from '../../../types';
-import { CategoryWithChildren } from '../../contexts/CategoriesContext';
+import { LinkItem, ViewMode } from '../../../types';
+import type { CategoryWithChildren } from '../../utils/categoryTree';
 import { LinkCard } from '../link/LinkCard';
 
 interface CategorySectionProps {
@@ -13,22 +13,33 @@ interface CategorySectionProps {
   isBatchEditMode: boolean;
   selectedLinks: Set<string>;
   onToggleSelection: (id: string) => void;
-  onEditLink: (link: LinkItem) => void;
-  onDeleteLink: (id: string) => void;
   onContextMenu: (e: React.MouseEvent, link: LinkItem) => void;
   onDragEnd: (event: DragEndEvent, categoryId: string) => void;
   sensors: SensorDescriptor<any>[];
-  authToken?: string | null;
   isDraggable?: boolean;
-  isEditMode?: boolean;
-  onWeightChange?: (linkId: string, weight: number) => void;
+  lockedCategoryIds?: Set<string>;
+}
+
+function collectDescendantLinks(
+  category: CategoryWithChildren,
+  allLinks: LinkItem[],
+  lockedCategoryIds?: Set<string>,
+): LinkItem[] {
+  const out: LinkItem[] = [];
+  for (const child of category.children || []) {
+    if (lockedCategoryIds?.has(child.id)) continue;
+    out.push(...allLinks.filter((link) => link.categoryId === child.id));
+    out.push(...collectDescendantLinks(child, allLinks, lockedCategoryIds));
+  }
+  return out;
 }
 
 export function CategorySection({
   category, links, subcategoryLinks, viewMode,
   isBatchEditMode, selectedLinks, onToggleSelection,
-  onEditLink, onDeleteLink, onContextMenu, onDragEnd, sensors,
-  authToken, isDraggable = false, isEditMode = false, onWeightChange,
+  onContextMenu, onDragEnd, sensors,
+  isDraggable = false,
+  lockedCategoryIds,
 }: CategorySectionProps) {
   const allLinks = [...links, ...subcategoryLinks];
 
@@ -43,6 +54,51 @@ export function CategorySection({
     : viewMode === 'app'
     ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12'
     : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 3xl:grid-cols-10';
+
+  const renderChild = (child: CategoryWithChildren, level: number) => {
+    if (lockedCategoryIds?.has(child.id)) return null;
+    const childLinks = subcategoryLinks.filter((link) => link.categoryId === child.id);
+    const descendantLinks = collectDescendantLinks(child, subcategoryLinks, lockedCategoryIds);
+    const total = childLinks.length + descendantLinks.length;
+    if (total === 0) return null;
+
+    return (
+      <div
+        key={child.id}
+        id={`cat-${child.id}`}
+        className={`${level === 1 ? 'mt-6' : 'mt-4'} scroll-mt-20`}
+        style={{ marginLeft: `${(level - 1) * 12}px` }}
+      >
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-2 mb-3">
+          <span>{child.name}</span>
+          <span className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full">
+            {total}
+          </span>
+        </h3>
+        {childLinks.length > 0 && (
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onDragEnd(e, child.id)}>
+            <SortableContext items={childLinks.map((l) => l.id)} strategy={rectSortingStrategy}>
+              <div className={`grid gap-3 ${gridClass}`}>
+                {childLinks.map((link) => (
+                  <LinkCard
+                    key={link.id}
+                    link={link}
+                    viewMode={viewMode}
+                    isBatchEditMode={isBatchEditMode}
+                    isSelected={selectedLinks.has(link.id)}
+                    onToggleSelection={onToggleSelection}
+                    onContextMenu={onContextMenu}
+                    isDraggable={isDraggable}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+          </DndContext>
+        )}
+        {child.children?.map((grandchild) => renderChild(grandchild, level + 1))}
+      </div>
+    );
+  };
 
   return (
     <section id={`cat-${category.id}`} className="mb-8 scroll-mt-20">
@@ -66,13 +122,8 @@ export function CategorySection({
                   isBatchEditMode={isBatchEditMode}
                   isSelected={selectedLinks.has(link.id)}
                   onToggleSelection={onToggleSelection}
-                  onEdit={onEditLink}
-                  onDelete={onDeleteLink}
                   onContextMenu={onContextMenu}
-                  authToken={authToken}
                   isDraggable={isDraggable}
-                  isEditMode={isEditMode}
-                  onWeightChange={onWeightChange}
                 />
               ))}
             </div>
@@ -81,44 +132,7 @@ export function CategorySection({
       )}
 
       {/* Subcategory links */}
-      {category.children?.map(child => {
-        const childLinks = subcategoryLinks.filter(l => l.categoryId === child.id);
-        if (childLinks.length === 0) return null;
-
-        return (
-          <div key={child.id} id={`cat-${child.id}`} className="mt-6 scroll-mt-20">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-2 mb-3">
-              <span>{child.name}</span>
-              <span className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full">
-                {childLinks.length}
-              </span>
-            </h3>
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onDragEnd(e, child.id)}>
-              <SortableContext items={childLinks.map(l => l.id)} strategy={rectSortingStrategy}>
-                <div className={`grid gap-3 ${gridClass}`}>
-                  {childLinks.map(link => (
-                    <LinkCard
-                      key={link.id}
-                      link={link}
-                      viewMode={viewMode}
-                      isBatchEditMode={isBatchEditMode}
-                      isSelected={selectedLinks.has(link.id)}
-                      onToggleSelection={onToggleSelection}
-                      onEdit={onEditLink}
-                      onDelete={onDeleteLink}
-                      onContextMenu={onContextMenu}
-                      authToken={authToken}
-                      isDraggable={isDraggable}
-                      isEditMode={isEditMode}
-                      onWeightChange={onWeightChange}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
-          </div>
-        );
-      })}
+      {category.children?.map((child) => renderChild(child, 1))}
     </section>
   );
 }

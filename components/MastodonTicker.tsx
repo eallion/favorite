@@ -31,7 +31,7 @@ const MastodonTicker: React.FC<TickerProps> = ({ config, isCollapsed }) => {
   const [error, setError] = useState<string | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
-  const intervalRef = useRef<NodeJS.Timeout>();
+  const intervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const currentIndexRef = useRef(0);
 
   const defaultItems: TickerItem[] = [
@@ -200,7 +200,7 @@ async function fetchMastodon(config: any): Promise<TickerItem[]> {
   }
 
   const lookupRes = await fetch(`https://${instance}/api/v1/accounts/lookup?acct=${username}`, {
-    headers: { 'Accept': 'application/json', 'User-Agent': 'CloudNav/1.0' }
+    headers: { 'Accept': 'application/json', 'User-Agent': 'favorite/1.0' }
   });
   if (!lookupRes.ok) throw new Error('Account lookup failed');
 
@@ -212,7 +212,7 @@ async function fetchMastodon(config: any): Promise<TickerItem[]> {
   });
 
   const res = await fetch(`https://${instance}/api/v1/accounts/${account.id}/statuses?${params}`, {
-    headers: { 'Accept': 'application/json', 'User-Agent': 'CloudNav/1.0' }
+    headers: { 'Accept': 'application/json', 'User-Agent': 'favorite/1.0' }
   });
   if (!res.ok) throw new Error('Statuses fetch failed');
 

@@ -1,33 +1,14 @@
 import React from 'react';
-import { Search, X, Plus, Moon, Sun, Menu, Settings, Upload, CheckSquare, LogOut, Lock, GripVertical, Edit3, ChevronLeft, ChevronRight, Layers } from 'lucide-react';
+import { Search, X, Plus, Moon, Sun, Menu, Settings, CheckSquare, LogOut, GripVertical, Layers, ChevronDown, LogIn, Shield, UserCog, CloudCog } from 'lucide-react';
 import { useConfigContext } from '../../contexts/ConfigContext';
 import { useAuthContext } from '../../contexts/AuthContext';
-import { useLinksContext } from '../../contexts/LinksContext';
 import MastodonTicker from '../../../components/MastodonTicker';
 import WeatherDisplay from '../../../components/WeatherDisplay';
 import { useState, useRef, useEffect } from 'react';
 import { SEARCH_ENGINES } from '../../constants';
-
-import { 
-  GoogleLogo, 
-  BingLogo, 
-  BaiduLogo, 
-  DuckDuckGoLogo, 
-  GithubLogo, 
-  YandexLogo, 
-  QihooLogo 
-} from '../icons/SearchLogos';
-
-// Search Engine Icons Mapping
-const ENGINE_LOGOS: Record<string, React.FC<React.SVGProps<SVGSVGElement>>> = {
-  google: GoogleLogo,
-  bing: BingLogo,
-  baidu: BaiduLogo,
-  duckduckgo: DuckDuckGoLogo,
-  github: GithubLogo,
-  yandex: YandexLogo,
-  so: QihooLogo,
-};
+import { getCustomSearchEngines } from '../../utils/searchEngines';
+import { getNavigationNameThemeClass, getNavigationNameThemeStyle } from '../../utils/navigationThemes';
+import { SearchEngineLogo } from '../SearchEngineLogo';
 
 interface HeaderProps {
   searchQuery: string;
@@ -38,8 +19,9 @@ interface HeaderProps {
   onAddLink: () => void;
   onOpenSettings: () => void;
   onOpenCatManager: () => void;
+  onOpenAccountSecurity: () => void;
+  onOpenAccountManager: () => void;
   onOpenBackup: () => void;
-  onOpenImport: () => void;
   onOpenAuth: () => void;
   onToggleSidebar: () => void;
   isBatchEditMode: boolean;
@@ -50,35 +32,36 @@ interface HeaderProps {
   setIsSearchExpanded: (val: boolean) => void;
   isDragSortMode: boolean;
   onToggleDragSortMode: () => void;
-  isEditMode: boolean;
-  onToggleEditMode: () => void;
+  onLogout: () => void;
   visitorEngineId?: string;
   onVisitorEngineChange?: (id: string) => void;
 }
 
-// Search Engine Options Component
-function SearchEngineOptions({ 
-  onSelect, 
+function SearchEngineOptions({
+  onSelect,
   onClose,
   currentEngine,
-  customEngineIcon,
-  isInternal
-}: { 
-  onSelect: (id: string) => void; 
+  isInternal,
+}: {
+  onSelect: (id: string) => void;
   onClose: () => void;
   currentEngine: string;
-  customEngineIcon?: string;
   isInternal: boolean;
 }) {
   const { search } = useConfigContext();
+  const customEngines = getCustomSearchEngines(search);
 
   const allEngines = [
-    ...SEARCH_ENGINES.filter(e => e.id !== 'internal'),
-    ...(search?.customEngineUrl ? [{ id: 'custom', name: '自定义' }] : []),
+    ...SEARCH_ENGINES.filter((e) => e.id !== 'internal').map((e) => ({
+      id: e.id,
+      name: e.name,
+      icon: undefined as string | undefined,
+    })),
+    ...customEngines.map((engine) => ({ id: engine.id, name: engine.name, icon: engine.icon })),
   ];
 
   return (
-    <div 
+    <div
       className="absolute top-full left-0 mt-1 py-2 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 w-32 z-50 animate-in fade-in slide-in-from-top-2 duration-200"
       onMouseLeave={onClose}
     >
@@ -93,10 +76,10 @@ function SearchEngineOptions({
             currentEngine === eng.id ? 'text-blue-600 dark:text-blue-400 font-medium' : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          <RenderEngineLogo 
-            engine={eng.id} 
-            customIcon={customEngineIcon} 
-            isInternal={isInternal} 
+          <SearchEngineLogo
+            engine={eng.id}
+            customIcon={eng.icon}
+            isInternal={isInternal}
             className="w-3.5 h-3.5"
           />
           <span>{eng.name}</span>
@@ -106,71 +89,43 @@ function SearchEngineOptions({
   );
 }
 
-// Helper to render search engine logo
-function RenderEngineLogo({ 
-  engine, 
-  customIcon, 
-  isInternal, 
-  className = "" 
-}: { 
-  engine: string; 
-  customIcon?: string; 
-  isInternal: boolean;
-  className?: string;
-}) {
-  const LogoComponent = ENGINE_LOGOS[engine];
-  const filterClass = isInternal && engine !== 'internal' ? 'grayscale opacity-50' : 'grayscale-0 opacity-100';
-  const combinedClass = `${className} transition-all ${filterClass}`;
-
-  if (engine === 'internal') {
-    return <Search size={16} className={combinedClass} />;
-  }
-
-  if (engine === 'custom' && customIcon) {
-    if (customIcon.trim().startsWith('<svg')) {
-      return (
-        <div 
-          className={combinedClass}
-          dangerouslySetInnerHTML={{ __html: customIcon }}
-          style={{ width: '16px', height: '16px' }}
-        />
-      );
-    }
-    return (
-      <img 
-        src={customIcon} 
-        alt="custom" 
-        className={combinedClass} 
-        style={{ width: '16px', height: '16px', objectFit: 'contain' }}
-      />
-    );
-  }
-
-  if (LogoComponent) {
-    return <LogoComponent className={combinedClass} style={{ width: '16px', height: '16px' }} />;
-  }
-
-  return <span className={`text-xs ${isInternal ? 'grayscale opacity-50' : ''}`}>🌐</span>;
-}
-
 export function Header({
-  searchQuery, onSearchChange, isInternal, onInternalChange, onSearch, onAddLink, onOpenSettings,
-  onOpenCatManager, onOpenBackup,
-  onOpenImport, onOpenAuth, onToggleSidebar, isBatchEditMode, onToggleBatchEditMode,
-  isMobileSearchOpen, onToggleMobileSearch,
-  isSearchExpanded, setIsSearchExpanded,
-  isDragSortMode, onToggleDragSortMode,
-  isEditMode, onToggleEditMode,
-  visitorEngineId, onVisitorEngineChange,
+  searchQuery,
+  onSearchChange,
+  isInternal,
+  onInternalChange,
+  onSearch,
+  onAddLink,
+  onOpenSettings,
+  onOpenCatManager,
+  onOpenAccountSecurity,
+  onOpenAccountManager,
+  onOpenBackup,
+  onOpenAuth,
+  onToggleSidebar,
+  isBatchEditMode,
+  onToggleBatchEditMode,
+  isMobileSearchOpen,
+  onToggleMobileSearch,
+  isSearchExpanded,
+  setIsSearchExpanded,
+  isDragSortMode,
+  onToggleDragSortMode,
+  onLogout,
+  visitorEngineId,
+  onVisitorEngineChange,
 }: HeaderProps) {
-  const { ai, darkMode, setDarkMode, viewMode, setViewMode, ticker, weather, search } = useConfigContext();
-  const { authToken, logout } = useAuthContext();
-  const { syncStatus } = useLinksContext();
+  const { site, darkMode, setDarkMode, viewMode, setViewMode, ticker, weather, search, showGithubLink, githubUrl } =
+    useConfigContext();
+  const { isAuthenticated, user } = useAuthContext();
   const [showDropdown, setShowDropdown] = useState(false);
-  const [isToolsExpanded, setIsToolsExpanded] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const dropdownTimer = useRef<NodeJS.Timeout | null>(null);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const engine = visitorEngineId || search?.defaultEngine || 'internal';
+  const customEngines = getCustomSearchEngines(search);
+  const currentCustomIcon = customEngines.find((item) => item.id === engine)?.icon;
 
   const handleMouseEnter = () => {
     if (dropdownTimer.current) clearTimeout(dropdownTimer.current);
@@ -181,29 +136,56 @@ export function Header({
     dropdownTimer.current = setTimeout(() => setShowDropdown(false), 300);
   };
 
-  // 每次登录状态改变（登录或退出）时，重置工具栏为折叠状态
   useEffect(() => {
-    setIsToolsExpanded(false);
-  }, [authToken]);
+    if (!isAuthenticated) setIsUserMenuOpen(false);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (isSearchExpanded) setIsUserMenuOpen(false);
+  }, [isSearchExpanded]);
+
+  useEffect(() => {
+    if (!isUserMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+        setIsUserMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsUserMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isUserMenuOpen]);
+
+  const isTickerCollapsed = isSearchExpanded;
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-800/95 md:bg-white/80 md:dark:bg-slate-800/50 md:backdrop-blur-md border-b border-slate-200 dark:border-slate-700">
-      <div className="relative flex items-center justify-between px-4 lg:px-8 h-16">
-        {/* Left: Menu + Logo */}
-        <div className="flex items-center gap-3">
-          <button onClick={onToggleSidebar} className="lg:hidden p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg cursor-pointer transition-colors">
+    <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-800/95 md:bg-white/80 md:dark:bg-slate-800/50 md:backdrop-blur-md border-b border-slate-200 dark:border-slate-700 h-16">
+      <div className="relative flex items-center justify-between px-4 xl:px-8 h-full">
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            onClick={onToggleSidebar}
+            className="lg:hidden p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg cursor-pointer transition-colors"
+          >
             <Menu size={24} />
           </button>
-          <h1 className={`${isMobileSearchOpen ? 'hidden' : 'hidden sm:block'} text-lg font-bold bg-gradient-to-r from-blue-500 to-purple-500 bg-clip-text text-transparent shrink-0`}>
-            {ai?.navigationName || '蜗牛个人导航'}
+          <h1
+            className={`${isMobileSearchOpen ? 'hidden' : 'hidden sm:block'} text-lg font-bold ${getNavigationNameThemeClass(site?.navigationNameTheme)} shrink-0`}
+            style={getNavigationNameThemeStyle(site?.navigationNameTheme, site?.navigationNameColor)}
+          >
+            {site?.navigationName || '蜗牛个人导航'}
           </h1>
         </div>
 
-        {/* Mobile Search Bar - Expands to fill space */}
         {isMobileSearchOpen && (
           <div className="flex-1 flex items-center gap-2 md:hidden ml-2">
             <div className="relative flex-1">
-              <div 
+              <div
                 className="absolute left-3 top-1/2 -translate-y-1/2 flex items-center h-full"
                 onMouseEnter={handleMouseEnter}
                 onMouseLeave={handleMouseLeave}
@@ -211,20 +193,19 @@ export function Header({
                 <button
                   onClick={() => onInternalChange(!isInternal)}
                   className="shrink-0 w-5 h-5 flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
-                  title={isInternal ? "切换到互联网搜索" : "切换到站内搜索"}
+                  title={isInternal ? '切换到互联网搜索' : '切换到站内搜索'}
                 >
-                  <RenderEngineLogo 
-                    engine={engine} 
-                    customIcon={search?.customEngineIcon} 
-                    isInternal={isInternal} 
+                  <SearchEngineLogo
+                    engine={engine}
+                    customIcon={currentCustomIcon}
+                    isInternal={isInternal}
                   />
                 </button>
                 {showDropdown && onVisitorEngineChange && (
-                  <SearchEngineOptions 
-                    onSelect={onVisitorEngineChange} 
+                  <SearchEngineOptions
+                    onSelect={onVisitorEngineChange}
                     onClose={() => setShowDropdown(false)}
                     currentEngine={engine}
-                    customEngineIcon={search?.customEngineIcon}
                     isInternal={isInternal}
                   />
                 )}
@@ -236,7 +217,7 @@ export function Header({
                 autoFocus
                 onChange={(e) => onSearchChange(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && onSearch(searchQuery)}
-                placeholder={isInternal ? "搜索站内链接，点击图标（彩色时）搜索互联网" : "搜索互联网，点击图标（灰色时）站内搜索"}
+                placeholder={isInternal ? '搜索站内链接，点击图标（彩色时）搜索互联网' : '搜索互联网，点击图标（灰色时）站内搜索'}
                 className="w-full pl-9 pr-4 py-2 h-[36px] rounded-full bg-slate-200 dark:bg-slate-700 border-none text-xs focus:ring-2 focus:ring-blue-500 dark:text-white placeholder-slate-400 outline-none transition-all leading-none"
                 style={{ fontSize: '16px' }}
                 inputMode="search"
@@ -262,19 +243,14 @@ export function Header({
           </div>
         )}
 
-        {/* Middle: Spacer */}
-        <div className={`${isMobileSearchOpen ? 'hidden md:flex' : 'flex-1'}`} />
+        <div className={`${isMobileSearchOpen ? 'hidden md:flex' : 'flex-1'} min-w-0`} />
 
-        {/* Right: Actions */}
-        <div className="flex items-center gap-2">
-          {/* Ticker & Search Shared Container */}
-          <div className="hidden md:flex items-center gap-2 w-[240px] lg:w-[360px] xl:w-[512px] shrink-0">
-            {/* 1. Ticker (Now First) */}
-            <div className={`transition-all duration-300 min-w-0 overflow-hidden ${isSearchExpanded ? 'w-9' : 'flex-1'}`}>
-              <MastodonTicker config={ticker} isCollapsed={isSearchExpanded} />
+        <div className="flex items-center gap-1 xl:gap-2 min-w-0">
+          <div className="hidden md:flex items-center gap-2 shrink min-w-0 transition-all duration-300 w-[240px] lg:w-[360px] xl:w-[512px]">
+            <div className={`transition-all duration-300 min-w-0 overflow-hidden ${isTickerCollapsed ? 'w-9' : 'flex-1'}`}>
+              <MastodonTicker config={ticker} isCollapsed={isTickerCollapsed} />
             </div>
 
-            {/* 2. Search (Now Second) */}
             <div className={`transition-all duration-300 min-w-0 ${isSearchExpanded ? 'flex-1' : 'w-9'}`}>
               <HeaderSearch
                 searchQuery={searchQuery}
@@ -290,23 +266,21 @@ export function Header({
             </div>
           </div>
 
-          {/* Mobile search toggle */}
           {!isMobileSearchOpen && (
-            <button onClick={onToggleMobileSearch} className="md:hidden p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer">
+            <button
+              onClick={onToggleMobileSearch}
+              className="md:hidden p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+            >
               <Search size={18} />
             </button>
           )}
 
-          {/* Weather display */}
           <div className="shrink-0">
             <WeatherDisplay config={weather} />
           </div>
 
-          {/* Removed sync status indicators */}
-
-          {/* View mode toggle */}
-          <div 
-            className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center bg-slate-200 dark:bg-slate-700 rounded-full h-[36px] shrink-0 border border-slate-300/50 p-0.5`}
+          <div
+            className={`${isMobileSearchOpen ? 'hidden' : 'hidden lg:flex'} items-center bg-slate-200 dark:bg-slate-700 rounded-full h-[36px] shrink-0 border border-slate-300/50 p-0.5`}
             style={darkMode ? { border: 'none' } : {}}
           >
             <button
@@ -318,7 +292,9 @@ export function Header({
               }`}
               style={darkMode && viewMode === 'compact' ? { border: 'none' } : {}}
               title="简约版视图"
-            >简约</button>
+            >
+              简约
+            </button>
             <button
               onClick={() => setViewMode('detailed')}
               className={`px-3 py-2 text-xs font-medium rounded-full transition-all flex items-center justify-center h-full min-w-[40px] leading-none cursor-pointer ${
@@ -328,7 +304,9 @@ export function Header({
               }`}
               style={darkMode && viewMode === 'detailed' ? { border: 'none' } : {}}
               title="详情版视图"
-            >详情</button>
+            >
+              详情
+            </button>
             <button
               onClick={() => setViewMode('app')}
               className={`px-3 py-2 text-xs font-medium rounded-full transition-all flex items-center justify-center h-full min-w-[40px] leading-none cursor-pointer ${
@@ -338,124 +316,194 @@ export function Header({
               }`}
               style={darkMode && viewMode === 'app' ? { border: 'none' } : {}}
               title="应用版视图"
-            >应用</button>
+            >
+              应用
+            </button>
           </div>
 
-          {/* Theme toggle */}
-          <button onClick={() => setDarkMode(!darkMode)} className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] cursor-pointer`}>
+          <button
+            onClick={() => setDarkMode(!darkMode)}
+            className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] shrink-0 cursor-pointer`}
+          >
             {darkMode ? <Sun size={18} /> : <Moon size={18} />}
           </button>
 
-          {/* GitHub link */}
-          <a
-            href="https://github.com/eallion/favorite"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] cursor-pointer transition-colors`}
-            title="Favorite on GitHub"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
-          </a>
+          {showGithubLink !== false && githubUrl && (
+            <a
+              href={githubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] shrink-0 cursor-pointer transition-colors`}
+              title="GitHub"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24">
+                <path
+                  fill="currentColor"
+                  d="M12 .297c-6.63 0-12 5.373-12 12c0 5.303 3.438 9.8 8.205 11.385c.6.113.82-.258.82-.577c0-.285-.01-1.04-.015-2.04c-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729c1.205.084 1.838 1.236 1.838 1.236c1.07 1.835 2.809 1.305 3.495.998c.108-.776.417-1.305.76-1.605c-2.665-.3-5.466-1.332-5.466-5.93c0-1.31.465-2.38 1.235-3.22c-.135-.303-.54-1.523.105-3.176c0 0 1.005-.322 3.3 1.23c.96-.267 1.98-.399 3-.405c1.02.006 2.04.138 3 .405c2.28-1.552 3.285-1.23 3.285-1.23c.645 1.653.24 2.873.12 3.176c.765.84 1.23 1.91 1.23 3.22c0 4.61-2.805 5.625-5.475 5.92c.42.36.81 1.096.81 2.22c0 1.606-.015 2.896-.015 3.286c0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+                />
+              </svg>
+            </a>
+          )}
 
-          {/* Removed sync status indicator block */}
-
-          {authToken ? (
-            <div className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center gap-1`}>
-              {/* Add link - Always visible as primary action */}
-              <button onClick={onAddLink} className="flex items-center justify-center p-2 rounded-full text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 h-[36px] min-w-[36px] cursor-pointer" title="添加链接">
-                <Plus size={20} />
+          {isAuthenticated ? (
+            <div
+              ref={userMenuRef}
+              className={`${isMobileSearchOpen ? 'hidden' : 'flex'} items-center shrink-0 relative`}
+            >
+              <button
+                onClick={() => setIsUserMenuOpen((prev) => !prev)}
+                className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                title="账号菜单"
+                aria-haspopup="menu"
+                aria-expanded={isUserMenuOpen}
+              >
+                <span className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-blue-500 to-purple-500 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                  {user?.avatarUrl ? (
+                    <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    (user?.displayName || user?.username || 'U').charAt(0).toUpperCase()
+                  )}
+                </span>
+                <span className="hidden sm:block max-w-[96px] truncate text-xs font-medium">
+                  {user?.displayName || user?.username || '账号'}
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={`text-slate-400 transition-transform ${isUserMenuOpen ? 'rotate-180' : ''}`}
+                />
               </button>
 
-              <div className="h-4 w-[1px] bg-slate-300 dark:bg-slate-600 mx-1" />
+              {isUserMenuOpen && (
+                <div
+                  className="absolute right-0 top-full mt-2 w-60 py-2 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+                  role="menu"
+                >
+                  <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700/60 mb-1">
+                    <span className="w-9 h-9 rounded-full overflow-hidden bg-gradient-to-br from-blue-500 to-purple-500 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                      {user?.avatarUrl ? (
+                        <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        (user?.displayName || user?.username || 'U').charAt(0).toUpperCase()
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
+                        {user?.displayName || user?.username}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        @{user?.username} · {user?.role === 'admin' ? '管理员' : '编辑'}
+                      </p>
+                    </div>
+                  </div>
 
-              {/* Collapsible Tools Area */}
-              <div 
-                className={`flex items-center gap-1 transition-all duration-500 ease-in-out overflow-hidden ${
-                  isToolsExpanded ? 'max-w-[400px] opacity-100' : 'max-w-0 opacity-0'
-                }`}
-              >
-                <div className="flex items-center gap-1 pr-1">
-                  {/* Settings */}
                   <button
-                    onClick={onOpenSettings}
-                    className="flex items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] cursor-pointer"
-                    title="系统设置"
+                    onClick={() => { setIsUserMenuOpen(false); onOpenAccountManager(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    role="menuitem"
                   >
-                    <Settings size={18} />
+                    <UserCog size={15} className="text-blue-500" />
+                    <span>账号管理</span>
                   </button>
 
-                  {/* Manage Categories */}
                   <button
-                    onClick={onOpenCatManager}
-                    className="flex items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] cursor-pointer"
-                    title="分类管理"
+                    onClick={() => { setIsUserMenuOpen(false); onOpenAccountSecurity(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    role="menuitem"
                   >
-                    <Layers size={18} />
+                    <Shield size={15} className="text-slate-400" />
+                    <span>账号与安全</span>
                   </button>
 
-                  {/* Backup/Restore */}
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-700/60" />
+
                   <button
-                    onClick={onOpenBackup}
-                    className="flex items-center justify-center p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 h-[36px] min-w-[36px] cursor-pointer"
-                    title="备份恢复"
+                    onClick={() => { setIsUserMenuOpen(false); onAddLink(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    role="menuitem"
                   >
-                    <Upload size={18} />
+                    <Plus size={15} className="text-blue-500" />
+                    <span>添加链接</span>
                   </button>
 
-                  {/* Drag sort toggle */}
                   <button
-                    onClick={onToggleDragSortMode}
-                    className={`flex items-center justify-center p-2 rounded-full h-[36px] min-w-[36px] cursor-pointer transition-colors ${
+                    onClick={() => { setIsUserMenuOpen(false); onOpenSettings(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    role="menuitem"
+                  >
+                    <Settings size={15} className="text-slate-400" />
+                    <span>系统设置</span>
+                  </button>
+
+                  <button
+                    onClick={() => { setIsUserMenuOpen(false); onOpenCatManager(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    role="menuitem"
+                  >
+                    <Layers size={15} className="text-slate-400" />
+                    <span>分类管理</span>
+                  </button>
+
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-700/60" />
+
+                  <button
+                    onClick={() => { setIsUserMenuOpen(false); onToggleDragSortMode(); }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors ${
                       isDragSortMode
-                        ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400'
+                        ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
                     }`}
-                    title={isDragSortMode ? '退出拖动排序' : '拖动排序'}
+                    role="menuitem"
                   >
-                    <GripVertical size={18} />
+                    <GripVertical size={15} />
+                    <span className="flex-1 text-left">拖动排序</span>
+                    {isDragSortMode && <span className="text-[10px]">已开启</span>}
                   </button>
 
-                  {/* Edit mode toggle */}
                   <button
-                    onClick={onToggleEditMode}
-                    className={`flex items-center justify-center p-2 rounded-full h-[36px] min-w-[36px] cursor-pointer transition-colors ${
-                      isEditMode
-                        ? 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400'
+                    onClick={() => { setIsUserMenuOpen(false); onToggleBatchEditMode(); }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors ${
+                      isBatchEditMode
+                        ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
                     }`}
-                    title={isEditMode ? '退出编辑卡片' : '编辑卡片'}
+                    role="menuitem"
                   >
-                    <Edit3 size={18} />
+                    <CheckSquare size={15} />
+                    <span className="flex-1 text-left">批量编辑</span>
+                    {isBatchEditMode && <span className="text-[10px]">已开启</span>}
                   </button>
 
-                  {/* Batch edit */}
-                  <button onClick={onToggleBatchEditMode} className={`flex items-center justify-center p-2 rounded-full h-[36px] min-w-[36px] cursor-pointer ${isBatchEditMode ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}`} title="批量编辑">
-                    <CheckSquare size={18} />
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-700/60" />
+
+                  <button
+                    onClick={() => { setIsUserMenuOpen(false); onOpenBackup(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    role="menuitem"
+                  >
+                    <CloudCog size={15} className="text-slate-400" />
+                    <span>备份与恢复</span>
                   </button>
 
-                  {/* Logout */}
-                  <button onClick={logout} className="flex items-center justify-center p-2 rounded-full text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 h-[36px] min-w-[36px] cursor-pointer" title="退出登录">
-                    <LogOut size={18} />
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-700/60" />
+
+                  <button
+                    onClick={() => { setIsUserMenuOpen(false); onLogout(); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                    role="menuitem"
+                  >
+                    <LogOut size={15} />
+                    <span>退出登录</span>
                   </button>
                 </div>
-              </div>
-
-              {/* Toggle Button */}
-              <button 
-                onClick={() => setIsToolsExpanded(!isToolsExpanded)}
-                className={`flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer transition-all ${isToolsExpanded ? 'rotate-180' : 'rotate-0'}`}
-                title={isToolsExpanded ? "折叠工具栏" : "展开工具栏"}
-              >
-                <ChevronLeft size={20} />
-              </button>
+              )}
             </div>
           ) : (
             <button
               onClick={onOpenAuth}
-              className={`${isMobileSearchOpen ? 'hidden' : 'flex'} lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer`}
+              className={`${isMobileSearchOpen ? 'hidden' : 'flex'} lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer shrink-0`}
               title="登录"
             >
-              <Lock size={14} />
+              <LogIn size={14} />
               <span>登录</span>
             </button>
           )}
@@ -465,14 +513,20 @@ export function Header({
   );
 }
 
-// Sub-component for the expandable desktop search
-function HeaderSearch({ 
-  searchQuery, onSearchChange, isInternal, onInternalChange, onSearch,
-  visitorEngineId, onVisitorEngineChange, isExpanded, setIsExpanded
-}: { 
-  searchQuery: string; 
-  onSearchChange: (q: string) => void; 
-  isInternal: boolean; 
+function HeaderSearch({
+  searchQuery,
+  onSearchChange,
+  isInternal,
+  onInternalChange,
+  onSearch,
+  visitorEngineId,
+  onVisitorEngineChange,
+  isExpanded,
+  setIsExpanded,
+}: {
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  isInternal: boolean;
   onInternalChange: (val: boolean) => void;
   onSearch: (q: string) => void;
   visitorEngineId?: string;
@@ -490,7 +544,9 @@ function HeaderSearch({
   const handleExpand = () => {
     setIsExpanded(true);
     ignoreHover.current = true;
-    setTimeout(() => { ignoreHover.current = false; }, 300);
+    setTimeout(() => {
+      ignoreHover.current = false;
+    }, 300);
     setTimeout(() => inputRef.current?.focus(), 100);
   };
 
@@ -502,13 +558,11 @@ function HeaderSearch({
     }
   };
 
-  // Close when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
-      // Do not close if clicking inside the search container or on a link card
       if (
-        containerRef.current && 
+        containerRef.current &&
         !containerRef.current.contains(target) &&
         !target.closest('.link-card')
       ) {
@@ -522,6 +576,8 @@ function HeaderSearch({
   }, [isExpanded]);
 
   const engine = visitorEngineId || search?.defaultEngine || 'internal';
+  const customEngines = getCustomSearchEngines(search);
+  const currentCustomIcon = customEngines.find((item) => item.id === engine)?.icon;
 
   const handleMouseEnter = () => {
     if (ignoreHover.current) return;
@@ -535,10 +591,10 @@ function HeaderSearch({
 
   return (
     <div ref={containerRef} className="flex items-center justify-end w-full h-full">
-      <div 
+      <div
         className={`flex items-center rounded-full h-9 transition-all duration-300 ease-in-out w-full ${
-          isExpanded 
-            ? 'bg-slate-200 dark:bg-slate-700 px-3 shadow-sm border border-slate-200 dark:border-slate-600' 
+          isExpanded
+            ? 'bg-slate-200 dark:bg-slate-700 px-3 shadow-sm border border-slate-200 dark:border-slate-600'
             : 'bg-slate-200 dark:bg-slate-700 justify-center cursor-pointer hover:bg-slate-300 dark:hover:bg-slate-600'
         }`}
         onClick={() => {
@@ -548,7 +604,7 @@ function HeaderSearch({
         }}
       >
         {isExpanded && (
-          <div 
+          <div
             className="relative flex items-center h-full mr-2 shrink-0"
             onMouseEnter={handleMouseEnter}
             onMouseLeave={handleMouseLeave}
@@ -559,20 +615,19 @@ function HeaderSearch({
                 onInternalChange(!isInternal);
               }}
               className="shrink-0 w-5 h-5 flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
-              title={isInternal ? "切换到互联网搜索" : "切换到站内搜索"}
+              title={isInternal ? '切换到互联网搜索' : '切换到站内搜索'}
             >
-              <RenderEngineLogo 
-                engine={engine} 
-                customIcon={search?.customEngineIcon} 
-                isInternal={isInternal} 
+              <SearchEngineLogo
+                engine={engine}
+                customIcon={currentCustomIcon}
+                isInternal={isInternal}
               />
             </button>
             {showDropdown && onVisitorEngineChange && (
-              <SearchEngineOptions 
-                onSelect={onVisitorEngineChange} 
+              <SearchEngineOptions
+                onSelect={onVisitorEngineChange}
                 onClose={() => setShowDropdown(false)}
                 currentEngine={engine}
-                customEngineIcon={search?.customEngineIcon}
                 isInternal={isInternal}
               />
             )}
@@ -589,7 +644,7 @@ function HeaderSearch({
             if (e.key === 'Enter') onSearch(searchQuery);
             if (e.key === 'Escape') handleClose();
           }}
-          placeholder={isInternal ? "搜索站内链接，点击图标（彩色时）搜索互联网" : "搜索互联网，点击图标（灰色时）站内搜索"}
+          placeholder={isInternal ? '搜索站内链接，点击图标（彩色时）搜索互联网' : '搜索互联网，点击图标（灰色时）站内搜索'}
           className={`bg-transparent border-none text-xs focus:ring-0 dark:text-white placeholder-slate-400 outline-none h-full transition-all duration-300 ${
             isExpanded ? 'flex-1 min-w-0 opacity-100' : 'w-0 opacity-0 pointer-events-none'
           }`}
@@ -597,7 +652,7 @@ function HeaderSearch({
         />
 
         {isExpanded && searchQuery ? (
-          <button 
+          <button
             onClick={(e) => {
               e.stopPropagation();
               handleClose();
@@ -607,7 +662,10 @@ function HeaderSearch({
             <X size={14} />
           </button>
         ) : (
-          <Search size={isExpanded ? 16 : 18} className={`${isExpanded ? 'text-slate-400 shrink-0 ml-2' : 'text-slate-500 dark:text-slate-400'}`} />
+          <Search
+            size={isExpanded ? 16 : 18}
+            className={`${isExpanded ? 'text-slate-400 shrink-0 ml-2' : 'text-slate-500 dark:text-slate-400'}`}
+          />
         )}
       </div>
     </div>

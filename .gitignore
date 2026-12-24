@@ -569,9 +569,13 @@ $RECYCLE.BIN/
 
 # Tencent Cloud EdgeOne
 .env
+.dev.vars
 .edgeone/*
 !.edgeone/project.json
 .tef_dist/*
+
+# 一次性迁移源（历史 SQLite 种子与图标，导入后不再需要）
+.migration/
 
 # KV 备份数据（包含敏感信息）
 kv/

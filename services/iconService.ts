@@ -12,33 +12,26 @@ export class IconService {
     try {
       switch (this.config.source) {
         case 'faviconextractor':
-          return await this.getFaviconExtractorIcon(url);
         case 'google':
-          return await this.getGoogleIcon(url);
+          return this.getAutoIcon(url);
         case 'customapi':
           return await this.getCustomApiIcon(url);
         case 'customurl':
           return this.getCustomUrlIcon(url);
         default:
-          return await this.getFaviconExtractorIcon(url);
+          return this.getAutoIcon(url);
       }
     } catch (error) {
       console.error('获取图标失败:', error);
       // 降级到默认方案
-      return await this.getFaviconExtractorIcon(url);
+      return this.getAutoIcon(url);
     }
   }
 
-  // 1. FaviconExtractor API
-  private async getFaviconExtractorIcon(url: string): Promise<string> {
+  // 自动抓取：统一走服务端 /api/favicon，由服务端按配置选择图标源并缓存到 Blob
+  private getAutoIcon(url: string): string {
     const domain = new URL(url).hostname;
-    return `https://www.faviconextractor.com/favicon/${domain}?larger=true`;
-  }
-
-  // 2. Google Favicon API
-  private async getGoogleIcon(url: string): Promise<string> {
-    const domain = new URL(url).hostname;
-    return `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
+    return `/api/favicon?domain=${encodeURIComponent(domain)}`;
   }
 
   // 3. 自定义API

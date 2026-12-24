@@ -1,17 +1,30 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { X, Upload, FileText, ArrowRight, Check, AlertCircle, FolderInput, ListTree, Database } from 'lucide-react';
 import { Category, LinkItem, SearchConfig, AIConfig } from '../types';
 import { parseBookmarks } from '../services/bookmarkParser';
+import {
+  buildFinalLinks,
+  diffImportedLinks,
+  normalizeImportedUrl,
+  remapLinksToCategories,
+  resolveImportedCategories,
+} from '../services/importUtils';
+import { buildCategoryTree, flattenCategoryTree } from '../src/utils/categoryTree';
 import { toast } from './Toast';
+import { uploadIconFile } from '../src/api/icons';
 
 interface ImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingLinks: LinkItem[];
   categories: Category[];
-  onImport: (newLinks: LinkItem[], newCategories: Category[]) => void;
-  onImportSearchConfig?: (searchConfig: SearchConfig) => void;
-  onImportAIConfig?: (aiConfig: AIConfig) => void;
+  onImport: (newLinks: LinkItem[], newCategories: Category[]) => void | Promise<void>;
+  onImportSearchConfig?: (searchConfig: SearchConfig) => void | Promise<void>;
+  onImportAIConfig?: (aiConfig: AIConfig) => void | Promise<void>;
+  onImportConfig?: (config: Record<string, unknown>) => void | Promise<void>;
+  embedded?: boolean;
+  initialFile?: File | null;
+  initialType?: 'html' | 'json' | 'links';
 }
 
 const ImportModal: React.FC<ImportModalProps> = ({ 
@@ -21,7 +34,11 @@ const ImportModal: React.FC<ImportModalProps> = ({
   categories, 
   onImport,
   onImportSearchConfig,
-  onImportAIConfig
+  onImportAIConfig,
+  onImportConfig,
+  embedded = false,
+  initialFile = null,
+  initialType,
 }) => {
   const [step, setStep] = useState<'upload' | 'preview'>('upload');
   const [file, setFile] = useState<File | null>(null);
@@ -37,8 +54,6 @@ const ImportModal: React.FC<ImportModalProps> = ({
     const total = uploadedIcons.length;
     let current = 0;
 
-    const authToken = localStorage.getItem('cloudnav_auth_token') || localStorage.getItem('authToken') || '';
-
     for (const icon of uploadedIcons) {
       current++;
       if (onProgress) onProgress(current, total);
@@ -50,32 +65,16 @@ const ImportModal: React.FC<ImportModalProps> = ({
         const file = new File([blob], filename, { type: blob.type });
 
         const categoryName = icon.key.split('/')[0] || 'common';
-
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('categoryName', categoryName);
-        formData.append('platform', icon.platform);
-
-        const uploadRes = await fetch('/api/upload', {
-          method: 'POST',
-          headers: {
-            'x-auth-password': authToken
-          },
-          body: formData
-        });
-
-        if (uploadRes.ok) {
-          const result = await uploadRes.json();
-          if (result.success && result.url) {
-            const oldUrl = `/api/favicon?key=${icon.key}`;
-            const newUrl = result.url;
-
-            updatedLinks.forEach(l => {
-              if (l.icon === oldUrl) l.icon = newUrl;
-              if (l.edgeoneBlobUrl === oldUrl) l.edgeoneBlobUrl = newUrl;
-              if (l.cloudflareR2Url === oldUrl) l.cloudflareR2Url = newUrl;
-            });
-          }
+        const result = await uploadIconFile(file, categoryName);
+        if (result?.url) {
+          const oldUrl = `/api/favicon?key=${encodeURIComponent(icon.key)}`;
+          const rawOldUrl = `/api/favicon?key=${icon.key}`;
+          const newUrl = result.url;
+          updatedLinks.forEach(l => {
+            if (l.icon === oldUrl || l.icon === rawOldUrl) l.icon = newUrl;
+            if (l.edgeoneBlobUrl === oldUrl || l.edgeoneBlobUrl === rawOldUrl) l.edgeoneBlobUrl = newUrl;
+            if (l.cloudflareR2Url === oldUrl || l.cloudflareR2Url === rawOldUrl) l.cloudflareR2Url = newUrl;
+          });
         }
       } catch (e) {
         console.error(`Failed to restore icon: ${icon.key}`, e);
@@ -95,6 +94,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
   const [parsedCategories, setParsedCategories] = useState<Category[]>([]);
   const [parsedSearchConfig, setParsedSearchConfig] = useState<SearchConfig | null>(null);
   const [parsedAIConfig, setParsedAIConfig] = useState<AIConfig | null>(null);
+  const [parsedConfig, setParsedConfig] = useState<Record<string, unknown> | null>(null);
 
   // Duplicate Links Handling
   const [duplicateLinks, setDuplicateLinks] = useState<Array<{ newLink: LinkItem; existingLink: LinkItem }>>([]);
@@ -103,17 +103,25 @@ const ImportModal: React.FC<ImportModalProps> = ({
   // Options
   const [importMode, setImportMode] = useState<'original' | 'merge'>('original');
   const [targetCategoryId, setTargetCategoryId] = useState<string>(() => {
-    // 优先选择没有子分类的顶级分类，否则选择第一个子分类或 common
-    const topLevelWithoutChildren = categories.find(c =>
-        !c.isSubcategory && !c.parentId && getSubCategories(c.id).length === 0
+    const topLevelWithoutChildren = categories.find(
+      (c) => !c.parentId && !categories.some((child) => child.parentId === c.id),
     );
     if (topLevelWithoutChildren) return topLevelWithoutChildren.id;
-
-    const firstSubCategory = categories.find(c => c.isSubcategory);
+    const firstSubCategory = categories.find((c) => c.parentId);
     return firstSubCategory?.id || 'common';
-});
+  });
   const [importType, setImportType] = useState<'html' | 'json' | 'links'>('html');
   const [showSubCategories, setShowSubCategories] = useState<boolean>(true);
+  const categoryOptions = useMemo(
+    () => flattenCategoryTree(buildCategoryTree(categories)),
+    [categories],
+  );
+
+  useEffect(() => {
+    if (!categories.some((c) => c.id === targetCategoryId)) {
+      setTargetCategoryId(categories.find((c) => !c.parentId)?.id || 'common');
+    }
+  }, [categories, targetCategoryId]);
 
   // 当importType变化时，自动调整importMode
   useEffect(() => {
@@ -127,47 +135,6 @@ const ImportModal: React.FC<ImportModalProps> = ({
   const jsonFileInputRef = useRef<HTMLInputElement>(null);
   const linksFileInputRef = useRef<HTMLInputElement>(null);
 
-  // 获取顶级分类
-  const getTopLevelCategories = () => {
-    return categories.filter(cat => !cat.isSubcategory && !cat.parentId);
-  };
-
-  // 获取指定顶级分类的子分类
-  const getSubCategories = (parentId: string) => {
-    return categories.filter(cat => cat.parentId === parentId);
-  };
-
-  // 获取分类的显示名称
-  const getCategoryDisplayName = (categoryId: string): string => {
-    const category = categories.find(c => c.id === categoryId);
-    if (!category) return '未知分类';
-
-    if (category.isSubcategory && category.parentId) {
-      const parent = categories.find(c => c.id === category.parentId);
-      return parent ? `${parent.name} > ${category.name}` : category.name;
-    }
-
-    return category.name;
-  };
-
-  // Parse JSON backup file
-  const parseJsonBackup = async (file: File): Promise<{ links: LinkItem[], categories: Category[], searchConfig?: SearchConfig, aiConfig?: AIConfig }> => {
-    const text = await file.text();
-    const data = JSON.parse(text);
-
-    // Validate the structure
-    if (!data.links || !Array.isArray(data.links) || !data.categories || !Array.isArray(data.categories)) {
-      throw new Error('Invalid backup file format');
-    }
-
-    return {
-      links: data.links,
-      categories: data.categories,
-      searchConfig: data.searchConfig,
-      aiConfig: data.aiConfig
-    };
-  };
-
   // Parse links-only JSON file
   const parseLinksJson = async (file: File): Promise<{ links: LinkItem[] }> => {
     const text = await file.text();
@@ -180,94 +147,81 @@ const ImportModal: React.FC<ImportModalProps> = ({
 
     // Process and validate links
     const processedLinks: LinkItem[] = data.links.map((link: any, index: number) => {
-      // URL is required
-      if (!link.url || typeof link.url !== 'string') {
+      if (!link || typeof link !== 'object') {
+        throw new Error(`第 ${index + 1} 个链接格式无效`);
+      }
+      const normalizedUrl = normalizeImportedUrl(link.url);
+      if (!normalizedUrl) {
         throw new Error(`第 ${index + 1} 个链接缺少有效的 URL`);
       }
+      const domain = new URL(normalizedUrl).hostname;
 
-      // Validate categoryId if provided
-      if (link.categoryId && typeof link.categoryId !== 'string') {
-        console.warn(`链接 ${link.title || link.url} 的 categoryId 无效，将使用默认分类`);
-        link.categoryId = 'common';
-      }
+      let iconUrl = typeof link.icon === 'string' ? link.icon.trim() : '';
+      let detectedIconType:
+        | 'faviconextractor'
+        | 'google'
+        | 'customurl'
+        | 'customapi'
+        | 'upload' = 'google';
+      let iconConfig: Record<string, unknown> | undefined;
 
-      // Smart icon detection and configuration
-      let iconUrl = link.icon;
-      let detectedIconType: 'faviconextractor' | 'google' | 'customurl' | 'customapi' | 'upload' = 'google';
-      let iconConfig: any = undefined;
-
-      // Fallback to default if no icon is provided
       if (!iconUrl) {
-        const domain = new URL(link.url).hostname;
-        iconUrl = `/api/favicon?domain=${domain}`;
+        iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}&source=google`;
         detectedIconType = 'google';
-      } else {
-        // Detect icon type from URL pattern
-        if (iconUrl.startsWith('/api/favicon?key=')) {
-          detectedIconType = 'upload';
-        } else if (iconUrl.startsWith('/api/favicon') || iconUrl.includes('google.com/s2/favicons') || iconUrl.includes('gstatic.com')) {
-          detectedIconType = 'google';
-          try {
-            const domain = new URL(link.url).hostname;
-            iconUrl = `/api/favicon?domain=${domain}`;
-          } catch (e) {}
-        } else if (iconUrl.includes('faviconextractor.com')) {
-          detectedIconType = 'faviconextractor';
-          try {
-            const domain = new URL(link.url).hostname;
-            iconUrl = `/api/favicon?domain=${domain}`;
-          } catch (e) {}
-        } else if (iconUrl.includes('?') && (iconUrl.includes('url=') || iconUrl.includes('domain=') || iconUrl.includes('URL=') || iconUrl.includes('DOMAIN='))) {
-          // Detect custom API pattern - has query parameters with url/domain
-          detectedIconType = 'customapi';
-
-          // Extract API base URL and parameter type for iconConfig
+      } else if (iconUrl.startsWith('/api/favicon?key=')) {
+        detectedIconType = 'upload';
+      } else if (
+        iconUrl.startsWith('/api/favicon') ||
+        iconUrl.includes('google.com/s2/favicons') ||
+        iconUrl.includes('gstatic.com')
+      ) {
+        detectedIconType = 'google';
+        iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}&source=google`;
+      } else if (iconUrl.includes('faviconextractor.com')) {
+        detectedIconType = 'faviconextractor';
+        iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}&source=faviconextractor`;
+      } else if (iconUrl.includes('?') && /[?&](url|domain)=/i.test(iconUrl)) {
+        detectedIconType = 'customapi';
+        try {
           const urlObj = new URL(iconUrl);
           const searchParams = urlObj.searchParams;
-
-          let paramType: 'URL' | 'DOMAIN' = 'URL';
-          let baseUrl = iconUrl.split('?')[0];
-
-          if (searchParams.has('url') || searchParams.has('URL')) {
-            paramType = 'URL';
-          } else if (searchParams.has('domain') || searchParams.has('DOMAIN')) {
-            paramType = 'DOMAIN';
-          }
-
+          const paramType: 'URL' | 'DOMAIN' =
+            searchParams.has('url') || searchParams.has('URL') ? 'URL' : 'DOMAIN';
           iconConfig = {
             iconType: 'customapi',
-            customApiUrl: baseUrl,
-            customApiParam: paramType
+            customApiUrl: iconUrl.split('?')[0],
+            customApiParam: paramType,
           };
-        } else {
-          // Default to customurl for other patterns
+        } catch {
           detectedIconType = 'customurl';
-          iconConfig = {
-            iconType: 'customurl',
-            customUrl: iconUrl
-          };
+          iconConfig = { iconType: 'customurl', customUrl: iconUrl };
         }
+      } else {
+        detectedIconType = 'customurl';
+        iconConfig = { iconType: 'customurl', customUrl: iconUrl };
       }
 
-      // Generate a complete LinkItem object with detected icon type information
-      const linkItem: any = {
-        id: link.id || Date.now().toString() + index,
-        title: link.title || link.url,
-        url: link.url,
+      const linkItem: LinkItem = {
+        id:
+          typeof link.id === 'string' && link.id.trim()
+            ? link.id.trim()
+            : `${Date.now().toString()}${index}`,
+        title: (String(link.title || normalizedUrl).trim() || normalizedUrl).slice(0, 300),
+        url: normalizedUrl,
         icon: iconUrl,
-        description: link.description || '',
-        categoryId: link.categoryId || 'common',
-        pinned: link.pinned || false,
-        createdAt: link.createdAt || Date.now(),
-        order: link.order || 0,
+        description: typeof link.description === 'string' ? link.description : '',
+        categoryId:
+          typeof link.categoryId === 'string' && link.categoryId.trim()
+            ? link.categoryId.trim()
+            : 'common',
+        pinned: Boolean(link.pinned),
+        createdAt: Number.isFinite(Number(link.createdAt)) ? Number(link.createdAt) : Date.now(),
+        order: Number.isFinite(Number(link.order)) ? Number(link.order) : 0,
+        weight: Number.isFinite(Number(link.weight)) ? Number(link.weight) : 0,
+        iconType: detectedIconType,
+        hidden: Boolean(link.hidden),
+        ...(iconConfig ? { iconConfig } : {}),
       };
-
-      // Store icon type and configuration for customurl and customapi types
-      // This allows the LinkModal to recognize and edit the icon type later
-      if (detectedIconType === 'customurl' || detectedIconType === 'customapi') {
-        linkItem.iconType = detectedIconType;
-        linkItem.iconConfig = iconConfig;
-      }
 
       return linkItem;
     });
@@ -340,7 +294,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'cloudnav_links_template.json';
+    a.download = 'favorite_links_template.json';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -349,37 +303,15 @@ const ImportModal: React.FC<ImportModalProps> = ({
     toast.info('链接模板已下载');
   };
 
-  if (!isOpen) return null;
+  const processedInitialRef = useRef<string | null>(null);
 
-  const resetState = () => {
-    setStep('upload');
-    setFile(null);
-    setParsedLinks([]);
-    setParsedCategories([]);
-    setParsedSearchConfig(null);
-    setParsedAIConfig(null);
-    setNewLinksCount(0);
-    setDuplicateCount(0);
-    setNewCategoriesCount(0);
-    setImportType('html');
-    setShowSubCategories(false);
-  };
-
-  const handleClose = () => {
-    resetState();
-    onClose();
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, type: 'html' | 'json' | 'links') => {
-    const selectedFile = e.target.files?.[0];
-    if (!selectedFile) return;
-
+  const processFile = async (selectedFile: File, type: 'html' | 'json' | 'links') => {
     setFile(selectedFile);
     setAnalyzing(true);
     setImportType(type);
 
     try {
-        let result: { links: LinkItem[], categories: Category[], searchConfig?: SearchConfig, aiConfig?: AIConfig };
+        let result: { links: LinkItem[], categories: Category[], searchConfig?: SearchConfig, aiConfig?: AIConfig, config?: Record<string, unknown> };
 
         if (type === 'html') {
             setAnalyzingMsg('正在解析 HTML 书签...');
@@ -414,48 +346,28 @@ const ImportModal: React.FC<ImportModalProps> = ({
               links: finalLinks,
               categories: data.categories,
               searchConfig: data.searchConfig,
-              aiConfig: data.aiConfig
+              aiConfig: data.aiConfig,
+              config: data.config
             };
         }
         
         // 2. Diff Logic - Enhanced with duplicate handling
-        const existingUrls = new Map<string, LinkItem>();
-        existingLinks.forEach((link: LinkItem) => {
-            const normalizedUrl = link.url.trim().replace(/\/$/, '');
-            existingUrls.set(normalizedUrl, link);
-        });
+        const { uniqueNewLinks, duplicateLinks: foundDuplicateLinks } = diffImportedLinks(
+          result.links,
+          existingLinks,
+        );
 
-        const uniqueNewLinks: LinkItem[] = [];
-        const foundDuplicateLinks: Array<{ newLink: LinkItem; existingLink: LinkItem }> = [];
-        let duplicates = 0;
-
-        result.links.forEach((link: LinkItem) => {
-            const normalizedUrl = link.url.trim().replace(/\/$/, '');
-            const existingLink = existingUrls.get(normalizedUrl);
-
-            if (existingLink) {
-                // Found duplicate, collect it for user decision
-                duplicates++;
-                foundDuplicateLinks.push({
-                    newLink: link,
-                    existingLink: existingLink
-                });
-            } else {
-                uniqueNewLinks.push(link);
-            }
-        });
-
-        // 3. Category Diff
-        const existingCategoryNames = new Set(categories.map(c => c.name));
-        const uniqueNewCategories = result.categories.filter(c => !existingCategoryNames.has(c.name));
+        // 3. Category Diff - keep all imported categories for ID remapping
+        const { categoriesToAdd } = resolveImportedCategories(result.categories, categories);
 
         setParsedLinks(uniqueNewLinks);
-        setParsedCategories(uniqueNewCategories);
+        setParsedCategories(result.categories);
         setParsedSearchConfig(result.searchConfig || null);
         setParsedAIConfig(result.aiConfig || null);
+        setParsedConfig(result.config || null);
         setNewLinksCount(uniqueNewLinks.length);
-        setDuplicateCount(duplicates);
-        setNewCategoriesCount(uniqueNewCategories.length);
+        setDuplicateCount(foundDuplicateLinks.length);
+        setNewCategoriesCount(categoriesToAdd.length);
         setDuplicateLinks(foundDuplicateLinks);
         
         setStep('preview');
@@ -466,72 +378,66 @@ const ImportModal: React.FC<ImportModalProps> = ({
         } else if (type === 'links') {
             errorMessage = "解析文件失败，请确保是有效的链接 JSON 文件。";
         } else {
-            errorMessage = "解析文件失败，请确保是有效的 cloudnav_backup.json 文件。";
+            errorMessage = "解析文件失败，请确保是有效的 favorite_backup.json 文件。";
         }
-        toast.error(errorMessage);
+        const detail = error instanceof Error ? error.message : '';
+        toast.error(detail ? `${errorMessage}（${detail}）` : errorMessage);
         console.error(error);
     } finally {
         setAnalyzing(false);
     }
   };
 
-  const executeImport = () => {
-      let finalLinks = [...parsedLinks];
-      let finalCategories: Category[] = [];
+  useEffect(() => {
+    if (!isOpen || !initialFile || !initialType) return;
+    const key = `${initialType}:${initialFile.name}:${initialFile.size}:${initialFile.lastModified}`;
+    if (processedInitialRef.current === key) return;
+    processedInitialRef.current = key;
+    void processFile(initialFile, initialType);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialFile, initialType]);
 
-      // Handle duplicate links based on the selected mode
-      duplicateLinks.forEach(({ newLink, existingLink }: { newLink: LinkItem; existingLink: LinkItem }) => {
-          switch (duplicateHandlingMode) {
-              case 'skip':
-                  // Skip duplicates - do nothing
-                  break;
-              case 'overwrite':
-                  // Overwrite existing link with new data
-                  const overwriteLink: LinkItem = {
-                      id: existingLink.id,
-                      title: newLink.title || existingLink.title,
-                      url: existingLink.url, // Keep existing URL as it's the same
-                      icon: newLink.icon || existingLink.icon || '',
-                      description: newLink.description || existingLink.description || '',
-                      categoryId: newLink.categoryId || existingLink.categoryId,
-                      pinned: newLink.pinned !== undefined ? newLink.pinned : (existingLink.pinned || false),
-                      createdAt: newLink.createdAt || existingLink.createdAt,
-                      ...(existingLink.pinnedOrder !== undefined && { pinnedOrder: existingLink.pinnedOrder })
-                  };
-                  finalLinks.push(overwriteLink);
-                  break;
-              case 'add':
-                  // Add duplicate as a new link with slightly modified title
-                  const duplicateAsNew: LinkItem = {
-                      id: `${newLink.id}_duplicate_${Date.now()}`,
-                      title: newLink.title.includes(' (副本)') ? newLink.title : `${newLink.title} (副本)`,
-                      url: newLink.url,
-                      icon: newLink.icon || '',
-                      description: newLink.description || '',
-                      categoryId: newLink.categoryId,
-                      pinned: newLink.pinned || false,
-                      createdAt: Date.now(),
-                      ...(newLink.pinnedOrder !== undefined && { pinnedOrder: newLink.pinnedOrder })
-                  };
-                  finalLinks.push(duplicateAsNew);
-                  break;
-              case 'merge':
-                  // Merge data - prefer new data but keep existing when new is empty
-                  const mergedLink: LinkItem = {
-                      id: existingLink.id,
-                      title: newLink.title || existingLink.title,
-                      url: existingLink.url, // Keep existing URL as it's the same
-                      icon: newLink.icon || existingLink.icon || '',
-                      description: newLink.description || existingLink.description || '',
-                      categoryId: newLink.categoryId || existingLink.categoryId,
-                      pinned: newLink.pinned !== undefined ? newLink.pinned : (existingLink.pinned || false),
-                      createdAt: newLink.createdAt || existingLink.createdAt,
-                      ...(existingLink.pinnedOrder !== undefined && { pinnedOrder: existingLink.pinnedOrder })
-                  };
-                  finalLinks.push(mergedLink);
-                  break;
-          }
-      });
+  if (!isOpen) return null;
+
+  const resetState = () => {
+    processedInitialRef.current = null;
+    setStep('upload');
+    setFile(null);
+    setParsedLinks([]);
+    setParsedCategories([]);
+    setParsedSearchConfig(null);
+    setParsedAIConfig(null);
+    setParsedConfig(null);
+    setNewLinksCount(0);
+    setDuplicateCount(0);
+    setNewCategoriesCount(0);
+    setImportType('html');
+    setShowSubCategories(true);
+  };
+
+  const handleClose = () => {
+    resetState();
+    onClose();
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, type: 'html' | 'json' | 'links') => {
+    const selectedFile = e.target.files?.[0];
+    if (!selectedFile) return;
+    await processFile(selectedFile, type);
+  };
+
+  const executeImport = async () => {
+      const usedIds = new Set<string>([
+        ...existingLinks.map((link) => link.id),
+        ...parsedLinks.map((link) => link.id),
+      ]);
+      let finalLinks = buildFinalLinks(
+        parsedLinks,
+        duplicateLinks,
+        duplicateHandlingMode,
+        usedIds,
+      );
+      let finalCategories: Category[] = [];
 
       if (importMode === 'merge') {
           // Flatten all new links to the target category
@@ -540,104 +446,49 @@ const ImportModal: React.FC<ImportModalProps> = ({
               categoryId: targetCategoryId
           }));
           // In merge mode, we do NOT add new categories from the file
-          finalCategories = []; 
+          finalCategories = [];
       } else {
-          // Keep structure mode
-          // We need to merge categories carefully.
-          // Since parseBookmarks generates IDs for categories, if a category name already exists in `categories`, 
-          // we should remap the links to the existing category ID instead of creating a new duplicate-named category.
-          
-          const nameToIdMap = new Map<string, string>();
-          categories.forEach(c => nameToIdMap.set(c.name, c.id));
-
-          // Valid new categories to add
-          const categoriesToAdd: Category[] = [];
-          
-          // First pass: Resolve IDs for all categories
-          // If a category name matches an existing one, map imported ID to existing ID.
-          // If it's new, map imported ID to imported ID (no change).
-          const idMap = new Map<string, string>();
-
-          parsedCategories.forEach(pc => {
-             if (nameToIdMap.has(pc.name)) {
-                 // Map old ID -> Existing ID
-                 idMap.set(pc.id, nameToIdMap.get(pc.name)!);
-             } else {
-                 // It's a new category
-                 categoriesToAdd.push(pc);
-                 // Map old ID -> Old ID (it's consistent since we're adding the raw category)
-                 idMap.set(pc.id, pc.id);
-                 
-                 // Also add to name map for subsequent lookups
-                 nameToIdMap.set(pc.name, pc.id);
-             }
-          });
-
-          // Second pass: Update parentIds for new categories ensuring they point to valid IDs
-          // We only need to fix parentIds for categories we are ADDING.
-          // Existing categories don't change.
-          const finalCategoriesToAdd = categoriesToAdd.map(cat => {
-              if (cat.parentId && idMap.has(cat.parentId)) {
-                  // Update parentId to the potentially remapped ID
-                  return { ...cat, parentId: idMap.get(cat.parentId) };
-              }
-              return cat;
-          });
-
-          // Remap links
-          finalLinks = finalLinks.map(link => {
-             // Find the ID the link *should* point to
-             // We can just use the idMap directly if the link's categoryId is in it.
-             // If not, it might be an existing category ID that wasn't in the imported file.
-             
-             if (idMap.has(link.categoryId)) {
-                 return { ...link, categoryId: idMap.get(link.categoryId)! };
-             }
-             
-             // If the link points to a category that wasn't in the import file, AND it exists in current categories
-             const existingCat = categories.find(c => c.id === link.categoryId);
-             if (existingCat) {
-                 return link; // It's fine
-             }
-
-             // Fallback
-             return { ...link, categoryId: 'common' };
-          });
-
-          finalCategories = finalCategoriesToAdd;
+          // Keep structure mode: remap imported categories to existing categories by path,
+          // and create only the missing ones.
+          const { categoriesToAdd, idMap } = resolveImportedCategories(parsedCategories, categories);
+          finalLinks = remapLinksToCategories(finalLinks, idMap, categories);
+          finalCategories = categoriesToAdd;
       }
 
-      onImport(finalLinks, finalCategories);
-      
-      // Import search config if available
-      if (parsedSearchConfig && onImportSearchConfig) {
-          onImportSearchConfig(parsedSearchConfig);
+      await onImport(finalLinks, finalCategories);
+
+      if (parsedConfig && onImportConfig) {
+          await onImportConfig(parsedConfig);
+      } else {
+          if (parsedSearchConfig && onImportSearchConfig) {
+              await onImportSearchConfig(parsedSearchConfig);
+          }
+          if (parsedAIConfig && onImportAIConfig) {
+              await onImportAIConfig(parsedAIConfig);
+          }
       }
-      
-      // Import AI config if available
-      if (parsedAIConfig && onImportAIConfig) {
-          onImportAIConfig(parsedAIConfig);
-      }
-      
+
       handleClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-slate-200 dark:border-slate-700">
+    <div className={embedded ? '' : "fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"}>
+      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-slate-200 dark:border-slate-700"}>
         
         {/* Header */}
-        <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
-          <h3 className="text-lg font-semibold dark:text-white flex items-center gap-2">
-            <Upload size={20} className="text-blue-500"/> 导入书签
-          </h3>
-          <button onClick={handleClose} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors">
-            <X className="w-5 h-5 dark:text-slate-400" />
-          </button>
-        </div>
+        {!embedded && (
+          <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+            <h3 className="text-lg font-semibold dark:text-white flex items-center gap-2">
+              <Upload size={20} className="text-blue-500"/> 导入书签
+            </h3>
+            <button onClick={handleClose} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors">
+              <X className="w-5 h-5 dark:text-slate-400" />
+            </button>
+          </div>
+        )}
 
         {/* Content */}
-        <div className="p-6">
+        <div className={embedded ? 'p-0' : 'p-6'}>
             
             {step === 'upload' && (
                 <div className="space-y-4">
@@ -692,7 +543,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
                                     <Database size={32} />
                                 </div>
                                 <div className="text-center">
-                                    <p className="text-sm font-medium dark:text-white">导入 cloudnav_backup.json 文件</p>
+                                    <p className="text-sm font-medium dark:text-white">导入 favorite_backup.json 文件</p>
                                     <p className="text-xs text-slate-500 mt-1">与 WebDAV 备份格式一致，便于数据迁移</p>
                                 </div>
                             </>
@@ -859,96 +710,39 @@ const ImportModal: React.FC<ImportModalProps> = ({
                                                 type="checkbox"
                                                 checked={showSubCategories}
                                                 onChange={(e) => {
-                                                    setShowSubCategories(e.target.checked);
-                                                    // 如果关闭子分类显示，确保选择的是顶级分类
-                                                    if (!e.target.checked) {
+                                                    const checked = e.target.checked;
+                                                    setShowSubCategories(checked);
+                                                    if (!checked) {
                                                         const currentCategory = categories.find(c => c.id === targetCategoryId);
-                                                        if (currentCategory?.isSubcategory) {
-                                                            setTargetCategoryId(categories[0]?.id || 'common');
+                                                        if (currentCategory?.parentId) {
+                                                            setTargetCategoryId(categories.find(c => !c.parentId)?.id || 'common');
                                                         }
                                                     }
                                                 }}
                                                 disabled={importMode !== 'merge'}
                                                 className="rounded"
                                             />
-                                            显示二级目录
+                                            显示子分类
                                         </label>
 
-                                        {/* 目录选择 */}
-                                        {showSubCategories ? (
-                                            // 两级选择模式
-                                            <div className="space-y-1">
-                                                <select
-                                                    value={
-                                                        (() => {
-                                                            const currentCategory = categories.find(c => c.id === targetCategoryId);
-                                                            return currentCategory?.isSubcategory ? currentCategory.parentId : targetCategoryId;
-                                                        })()
-                                                    }
-                                                    onChange={(e) => {
-                                                        const parentId = e.target.value;
-                                                        const subCategories = getSubCategories(parentId);
-                                                        if (subCategories.length > 0) {
-                                                            setTargetCategoryId(subCategories[0].id);
-                                                        } else {
-                                                            setTargetCategoryId(parentId);
-                                                        }
-                                                    }}
-                                                    disabled={importMode !== 'merge'}
-                                                    onClick={(e) => e.stopPropagation()}
-                                                    className="w-full text-sm p-2 rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white outline-none"
-                                                >
-                                                    {getTopLevelCategories()
-                                                        .filter(c => getSubCategories(c.id).length === 0)
-                                                        .map(c => (
-                                                            <option key={c.id} value={c.id}>{c.name}</option>
-                                                        ))}
-                                                </select>
-
-                                                {/* 子分类选择 */}
-                                                {(() => {
-                                                    const currentCategory = categories.find(c => c.id === targetCategoryId);
-                                                    const parentId = currentCategory?.isSubcategory
-                                                        ? currentCategory.parentId
-                                                        : targetCategoryId;
-                                                    const subCategories = getSubCategories(parentId);
-
-                                                    return subCategories.length > 0 ? (
-                                                        <select
-                                                            value={targetCategoryId}
-                                                            onChange={(e) => setTargetCategoryId(e.target.value)}
-                                                            disabled={importMode !== 'merge'}
-                                                            onClick={(e) => e.stopPropagation()}
-                                                            className="w-full text-sm p-2 rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white outline-none"
-                                                        >
-                                                            {subCategories.map(c => (
-                                                                <option key={c.id} value={c.id}>└ {c.name}</option>
-                                                            ))}
-                                                        </select>
-                                                    ) : null;
-                                                })()}
-                                            </div>
-                                        ) : (
-                                            // 单级选择模式
-                                            <select
-                                                value={targetCategoryId}
-                                                onChange={(e) => setTargetCategoryId(e.target.value)}
-                                                disabled={importMode !== 'merge'}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className="w-full text-sm p-2 rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white outline-none"
-                                            >
-                                                {[
-                                                    // 添加没有子分类的顶级分类
-                                                    ...getTopLevelCategories().filter(c => getSubCategories(c.id).length === 0),
-                                                    // 添加所有子分类
-                                                    ...categories.filter(c => c.isSubcategory)
-                                                ].map(c => (
-                                                    <option key={c.id} value={c.id}>
-                                                        {c.isSubcategory ? `└ ${getCategoryDisplayName(c.id)}` : c.name}
+                                        {/* 目录选择（支持多级分类） */}
+                                        <select
+                                            value={targetCategoryId}
+                                            onChange={(e) => setTargetCategoryId(e.target.value)}
+                                            disabled={importMode !== 'merge'}
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="w-full text-sm p-2 rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white outline-none"
+                                        >
+                                            {categoryOptions
+                                                .filter((option) => showSubCategories || option.depth === 0)
+                                                .map((option) => (
+                                                    <option key={option.category.id} value={option.category.id}>
+                                                        {option.depth > 0
+                                                            ? `${'　'.repeat(option.depth)}└ ${option.category.name}`
+                                                            : option.category.name}
                                                     </option>
                                                 ))}
-                                            </select>
-                                        )}
+                                        </select>
                                     </div>
                                 </div>
                             </label>

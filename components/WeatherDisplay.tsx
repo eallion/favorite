@@ -6,6 +6,43 @@ interface WeatherDisplayProps {
   config?: WeatherConfig;
 }
 
+const WEATHER_CODE_TEXT: Record<number, string> = {
+  0: '晴',
+  1: '晴间多云',
+  2: '多云',
+  3: '阴',
+  45: '雾',
+  48: '雾凇',
+  51: '小毛毛雨',
+  53: '毛毛雨',
+  55: '大毛毛雨',
+  56: '冻毛毛雨',
+  57: '强冻毛毛雨',
+  61: '小雨',
+  63: '中雨',
+  65: '大雨',
+  66: '冻雨',
+  67: '强冻雨',
+  71: '小雪',
+  73: '中雪',
+  75: '大雪',
+  77: '雪粒',
+  80: '小阵雨',
+  81: '阵雨',
+  82: '强阵雨',
+  85: '小阵雪',
+  86: '大阵雪',
+  95: '雷阵雨',
+  96: '雷阵雨伴冰雹',
+  99: '强雷阵雨伴冰雹',
+};
+
+function formatCelsius(value: number, unit: 'celsius' | 'fahrenheit') {
+  if (!Number.isFinite(value)) return '';
+  if (unit === 'fahrenheit') return `${Math.round((value * 9) / 5 + 32)}°F`;
+  return `${Math.round(value)}°C`;
+}
+
 const WeatherDisplay: React.FC<WeatherDisplayProps> = ({ config }) => {
   const [weatherText, setWeatherText] = useState<string | null>(null);
   const [region, setRegion] = useState<string | null>(null);
@@ -23,7 +60,13 @@ const WeatherDisplay: React.FC<WeatherDisplayProps> = ({ config }) => {
   };
 
   useEffect(() => {
-    if (!config || !config.enabled) return;
+    if (!config || !config.enabled) {
+      setWeatherText(null);
+      setRegion(null);
+      return;
+    }
+
+    const unit = config.unit === 'fahrenheit' ? 'fahrenheit' : 'celsius';
 
     const fetchWeather = async () => {
       setLoading(true);
@@ -34,41 +77,128 @@ const WeatherDisplay: React.FC<WeatherDisplayProps> = ({ config }) => {
             const data = await res.json();
             const wd = data.data?.weatherData;
             if (wd) {
-              const parts = [wd.weather, wd.temperature ? `${wd.temperature}°C` : ''].filter(Boolean);
-              setWeatherText(parts.join(' '));
-              setRegion(wd.region);
+              const temp = Number(wd.temperature);
+              const tempText = Number.isFinite(temp) ? formatCelsius(temp, unit) : '';
+              setWeatherText([wd.weather, tempText].filter(Boolean).join(' '));
+              setRegion(wd.region || wd.city || null);
             }
           }
         } else if (config.provider === 'qweather' && config.qweatherApiKey && config.qweatherLocation) {
           const host = config.qweatherHost || 'devapi.qweather.com';
-          const res = await fetch(`https://${host}/v7/weather/now?location=${config.qweatherLocation}&key=${config.qweatherApiKey}`);
+          const res = await fetch(
+            `https://${host}/v7/weather/now?location=${encodeURIComponent(config.qweatherLocation)}&key=${encodeURIComponent(config.qweatherApiKey)}`,
+          );
           if (res.ok) {
             const data = await res.json();
             if (data.now) {
-              const unit = config.unit === 'fahrenheit' ? '°F' : '°C';
-              setWeatherText(`${data.now.text} ${data.now.temp}${unit}`);
-              // QWeather location might need another API call to get name, or we use the location ID
-              setRegion(config.qweatherLocation);
+              const temp = Number(data.now.temp);
+              const tempText = Number.isFinite(temp) ? formatCelsius(temp, unit) : '';
+              let city = config.qweatherLocation;
+              try {
+                const geoRes = await fetch(
+                  `https://geoapi.qweather.com/v2/city/lookup?location=${encodeURIComponent(config.qweatherLocation)}&key=${encodeURIComponent(config.qweatherApiKey)}&number=1`,
+                );
+                if (geoRes.ok) {
+                  const geo = await geoRes.json();
+                  const loc = geo.location?.[0];
+                  if (loc?.name) {
+                    city = loc.adm1 && loc.adm1 !== loc.name ? `${loc.name} ${loc.adm1}` : loc.name;
+                  }
+                }
+              } catch {
+                // Keep the configured location when GeoAPI is unavailable.
+              }
+              setWeatherText([data.now.text, tempText].filter(Boolean).join(' '));
+              setRegion(city);
             }
           }
         } else if (config.provider === 'openweather' && config.openweatherApiKey) {
           const city = config.openweatherCity || 'Beijing';
-          const units = config.unit === 'fahrenheit' ? 'imperial' : 'metric';
-          const res = await fetch(`https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${config.openweatherApiKey}&units=${units}`);
+          const units = unit === 'fahrenheit' ? 'imperial' : 'metric';
+          const res = await fetch(
+            `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&appid=${encodeURIComponent(config.openweatherApiKey)}&units=${units}&lang=zh_cn`,
+          );
           if (res.ok) {
             const data = await res.json();
-            const unit = config.unit === 'fahrenheit' ? '°F' : '°C';
-            setWeatherText(`${data.weather[0]?.main} ${Math.round(data.main.temp)}${unit}`);
-            setRegion(data.name);
+            const desc = data.weather?.[0]?.description || data.weather?.[0]?.main || '';
+            const temp = Number(data.main?.temp);
+            const tempText = Number.isFinite(temp)
+              ? `${Math.round(temp)}${unit === 'fahrenheit' ? '°F' : '°C'}`
+              : '';
+            setWeatherText([desc, tempText].filter(Boolean).join(' '));
+            setRegion([data.name, data.sys?.country].filter(Boolean).join(', ') || null);
           }
         } else if (config.provider === 'visualcrossing' && config.visualcrossingApiKey && config.visualcrossingLocation) {
-          const res = await fetch(`https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/${config.visualcrossingLocation}/today?unitGroup=metric&key=${config.visualcrossingApiKey}&contentType=json`);
+          const unitGroup = unit === 'fahrenheit' ? 'us' : 'metric';
+          const res = await fetch(
+            `https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/${encodeURIComponent(config.visualcrossingLocation)}/today?unitGroup=${unitGroup}&key=${encodeURIComponent(config.visualcrossingApiKey)}&contentType=json&lang=zh`,
+          );
           if (res.ok) {
             const data = await res.json();
             const today = data.days?.[0];
             if (today) {
-              setWeatherText(`${today.conditions} ${Math.round(today.temp)}°C`);
-              setRegion(data.address);
+              const temp = Number(today.temp);
+              const tempText = Number.isFinite(temp)
+                ? `${Math.round(temp)}${unit === 'fahrenheit' ? '°F' : '°C'}`
+                : '';
+              setWeatherText([today.conditions, tempText].filter(Boolean).join(' '));
+              setRegion(data.resolvedAddress || data.address || config.visualcrossingLocation);
+            }
+          }
+        } else if (config.provider === 'accuweather' && config.accuweatherApiKey && config.accuweatherLocationKey) {
+          const res = await fetch(
+            `https://dataservice.accuweather.com/currentconditions/v1/${encodeURIComponent(config.accuweatherLocationKey)}?apikey=${encodeURIComponent(config.accuweatherApiKey)}&details=false&language=zh-cn`,
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const current = Array.isArray(data) ? data[0] : null;
+            if (current) {
+              const tempObj = unit === 'fahrenheit' ? current.Temperature?.Imperial : current.Temperature?.Metric;
+              const temp = Number(tempObj?.Value);
+              const tempText = Number.isFinite(temp)
+                ? `${Math.round(temp)}${unit === 'fahrenheit' ? '°F' : '°C'}`
+                : '';
+              let city = config.accuweatherLocationKey;
+              try {
+                const locRes = await fetch(
+                  `https://dataservice.accuweather.com/locations/v1/${encodeURIComponent(config.accuweatherLocationKey)}?apikey=${encodeURIComponent(config.accuweatherApiKey)}&language=zh-cn`,
+                );
+                if (locRes.ok) {
+                  const loc = await locRes.json();
+                  city = [loc.LocalizedName, loc.AdministrativeArea?.LocalizedName].filter(Boolean).join(' ') || city;
+                }
+              } catch {
+                // Keep the location key when the location lookup is unavailable.
+              }
+              setWeatherText([current.WeatherText, tempText].filter(Boolean).join(' '));
+              setRegion(city);
+            }
+          }
+        } else if (config.provider === 'open-meteo' && config.openMeteoCity) {
+          const geoRes = await fetch(
+            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(config.openMeteoCity)}&count=1&language=zh&format=json`,
+          );
+          if (geoRes.ok) {
+            const geo = await geoRes.json();
+            const place = geo.results?.[0];
+            if (place) {
+              const res = await fetch(
+                `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,weather_code&temperature_unit=${unit}&timezone=auto`,
+              );
+              if (res.ok) {
+                const data = await res.json();
+                const current = data.current;
+                if (current) {
+                  const code = Number(current.weather_code);
+                  const text = WEATHER_CODE_TEXT[code] || '天气';
+                  const temp = Number(current.temperature_2m);
+                  const tempText = Number.isFinite(temp)
+                    ? `${Math.round(temp)}${unit === 'fahrenheit' ? '°F' : '°C'}`
+                    : '';
+                  setWeatherText([text, tempText].filter(Boolean).join(' '));
+                  setRegion([place.name, place.admin1].filter(Boolean).join(' ') || null);
+                }
+              }
             }
           }
         }
@@ -79,6 +209,8 @@ const WeatherDisplay: React.FC<WeatherDisplayProps> = ({ config }) => {
       }
     };
 
+    setWeatherText(null);
+    setRegion(null);
     fetchWeather();
     const interval = setInterval(fetchWeather, 30 * 60 * 1000);
     return () => clearInterval(interval);
@@ -108,7 +240,7 @@ const WeatherDisplay: React.FC<WeatherDisplayProps> = ({ config }) => {
         {weatherText}
       </span>
       {isHovering && region && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-slate-800 dark:bg-slate-900 text-white text-xs rounded-lg shadow-lg whitespace-nowrap z-50 pointer-events-none">
+        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 px-3 py-2 bg-slate-800 dark:bg-slate-900 text-white text-xs rounded-lg shadow-lg whitespace-nowrap z-50 pointer-events-none">
           <div className="text-slate-300">城市：{region}</div>
           <div>天气：{weatherText}</div>
         </div>

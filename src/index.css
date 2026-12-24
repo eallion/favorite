@@ -106,6 +106,11 @@ html.dark body {
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes cardFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .fade-in {
   animation: fadeIn 0.3s ease-out forwards;
 }
@@ -116,8 +121,7 @@ html.dark body {
 }
 
 .link-card {
-  animation: fadeIn 0.3s ease-out forwards;
-  opacity: 0;
+  animation: cardFadeIn 0.3s ease-out backwards;
 }
 
 .link-card:nth-child(1) { animation-delay: 0ms; }
@@ -316,6 +320,9 @@ html.dark .dark\:border-slate-700,
 html.dark .dark\:border-slate-800,
 html.dark .dark\:border-slate-200 {
   border-color: var(--github-dimmed-border) !important;
+}
+html.dark .dark\:border-slate-700\/30 {
+  border-color: rgba(48, 54, 61, 0.3) !important;
 }
 html.dark .dark\:border-slate-600 {
   border-color: #383f4b !important;

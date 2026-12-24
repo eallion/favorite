@@ -5,6 +5,7 @@ import { useLinksContext } from '../contexts/LinksContext';
 import { useConfigContext } from '../contexts/ConfigContext';
 import { useCategoriesContext } from '../contexts/CategoriesContext';
 import { SEARCH_ENGINES } from '../constants';
+import { buildSearchUrl, getCustomSearchEngines } from '../utils/searchEngines';
 
 export function useSearch() {
   const { links = [] } = useLinksContext();
@@ -34,20 +35,39 @@ export function useSearch() {
   const updateVisitorEngine = useCallback((id: string) => {
     setVisitorEngineId(id);
     localStorage.setItem('visitor_search_engine', id);
-    if (id === 'internal') {
-      setIsInternal(true);
-    }
+    setIsInternal(id === 'internal');
   }, []);
 
-  const defaultEngineId = searchConfig?.defaultEngine || 'internal';
-  const currentEngineId = visitorEngineId || defaultEngineId;
+  const customEngines = useMemo(() => getCustomSearchEngines(searchConfig), [searchConfig]);
+  const validEngineIds = useMemo(
+    () => new Set([
+      ...SEARCH_ENGINES.map((engine) => engine.id),
+      ...customEngines.map((engine) => engine.id),
+    ]),
+    [customEngines],
+  );
+  const defaultEngineId =
+    searchConfig?.defaultEngine && validEngineIds.has(searchConfig.defaultEngine)
+      ? searchConfig.defaultEngine
+      : 'internal';
+  const fallbackEngineId =
+    searchConfig?.fallbackEngine &&
+    searchConfig.fallbackEngine !== 'internal' &&
+    validEngineIds.has(searchConfig.fallbackEngine)
+      ? searchConfig.fallbackEngine
+      : 'google';
+  const currentEngineId =
+    visitorEngineId && visitorEngineId !== 'internal' && validEngineIds.has(visitorEngineId)
+      ? visitorEngineId
+      : defaultEngineId !== 'internal'
+        ? defaultEngineId
+        : fallbackEngineId;
 
   const searchMode = searchConfig?.mode || 'internal';
   const externalSources = searchConfig?.externalSources?.length > 0 
     ? searchConfig.externalSources 
     : DEFAULT_SEARCH_SOURCES;
   const selectedSource = searchConfig?.selectedSource || null;
-  const customEngineUrl = searchConfig?.customEngineUrl || '';
 
   const setSearchMode = useCallback((mode: SearchMode) => {
     setSearch({ ...searchConfig, mode, externalSources, selectedSource });
@@ -102,20 +122,19 @@ export function useSearch() {
       let searchUrl = '';
       let engineId = currentEngineId;
       if (engineId === 'internal') {
-        engineId = 'google';
+        engineId = fallbackEngineId;
       }
-      if (engineId === 'custom' && customEngineUrl) {
-        searchUrl = customEngineUrl + encodeURIComponent(query);
+      const custom = customEngines.find((engine) => engine.id === engineId);
+      if (custom) {
+        searchUrl = buildSearchUrl(custom.url, query);
       } else {
-        const engine = SEARCH_ENGINES.find(e => e.id === engineId);
-        if (engine && engine.url) {
-          searchUrl = engine.url + encodeURIComponent(query);
-        }
+        const engine = SEARCH_ENGINES.find((item) => item.id === engineId);
+        if (engine?.url) searchUrl = buildSearchUrl(engine.url, query);
       }
       if (searchUrl) window.open(searchUrl, '_blank');
     }
     setSearchQuery(query);
-  }, [isInternal, currentEngineId, customEngineUrl]);
+  }, [isInternal, currentEngineId, fallbackEngineId, customEngines]);
 
   return {
     searchQuery, setSearchQuery,

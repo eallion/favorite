@@ -1,51 +1,43 @@
-import React, { createContext, useContext, useReducer, useCallback, useMemo } from 'react';
-import { Category, LinkItem, DEFAULT_CATEGORIES } from '../../types';
-import { STORAGE_KEYS, API_ENDPOINTS } from '../constants';
-import { useAuthContext } from './AuthContext';
+import React, { createContext, useContext, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Category, CatalogData } from '../../types';
+import { CATALOG_QUERY_KEY, useCatalogQuery } from '../hooks/useCatalogQuery';
+import * as categoriesApi from '../api/categories';
+import { useConfigContext } from './ConfigContext';
+import {
+  buildCategoryTree,
+  collectExpandableIds,
+  type CategoryWithChildren,
+} from '../utils/categoryTree';
 
-// --- Types ---
+export type { CategoryWithChildren } from '../utils/categoryTree';
+
 interface CategoriesState {
-  categories: Category[];
   unlockedCategoryIds: Set<string>;
   expandedCategories: Set<string>;
 }
 
 type CategoriesAction =
-  | { type: 'SET_CATEGORIES'; payload: Category[] }
-  | { type: 'ADD_CATEGORY'; payload: Category }
-  | { type: 'UPDATE_CATEGORY'; payload: Category }
-  | { type: 'DELETE_CATEGORY'; payload: string }
   | { type: 'UNLOCK_CATEGORY'; payload: string }
   | { type: 'TOGGLE_EXPAND'; payload: string }
-  | { type: 'SET_EXPANDED'; payload: Set<string> };
+  | { type: 'SET_EXPANDED'; payload: Set<string> }
+  | { type: 'MERGE_EXPANDED'; payload: Set<string> };
 
 interface CategoriesContextValue extends CategoriesState {
-  initCategories: (categories: Category[]) => void;
-  addCategory: (cat: Category) => void;
-  updateCategory: (cat: Category) => void;
-  deleteCategory: (id: string) => void;
+  categories: Category[];
+  categoryTree: CategoryWithChildren[];
+  createCategory: (payload: { name: string; icon?: string; parentId?: string | null; weight?: number; password?: string }) => Promise<Category>;
+  updateCategory: (id: string, payload: categoriesApi.CategoryUpdatePayload) => Promise<Category>;
+  deleteCategory: (id: string) => Promise<void>;
+  syncCategories: (categories: Array<Category & { password?: string; clearPassword?: boolean }>) => Promise<Category[]>;
+  verifyPassword: (id: string, password: string) => Promise<boolean>;
   unlockCategory: (id: string) => void;
   toggleExpand: (id: string) => void;
-  setCategoriesAndSync: (categories: Category[], links: LinkItem[]) => void;
-  categoryTree: CategoryWithChildren[];
   buildCategoryTree: (cats: Category[]) => CategoryWithChildren[];
 }
 
-export interface CategoryWithChildren extends Category {
-  children: Category[];
-}
-
-// --- Reducer ---
 function categoriesReducer(state: CategoriesState, action: CategoriesAction): CategoriesState {
   switch (action.type) {
-    case 'SET_CATEGORIES':
-      return { ...state, categories: action.payload };
-    case 'ADD_CATEGORY':
-      return { ...state, categories: [...state.categories, action.payload] };
-    case 'UPDATE_CATEGORY':
-      return { ...state, categories: state.categories.map(c => c.id === action.payload.id ? action.payload : c) };
-    case 'DELETE_CATEGORY':
-      return { ...state, categories: state.categories.filter(c => c.id !== action.payload) };
     case 'UNLOCK_CATEGORY':
       return { ...state, unlockedCategoryIds: new Set([...state.unlockedCategoryIds, action.payload]) };
     case 'TOGGLE_EXPAND': {
@@ -55,53 +47,118 @@ function categoriesReducer(state: CategoriesState, action: CategoriesAction): Ca
       return { ...state, expandedCategories: next };
     }
     case 'SET_EXPANDED':
-      return { ...state, expandedCategories: action.payload };
+      return { ...state, expandedCategories: new Set(action.payload) };
+    case 'MERGE_EXPANDED': {
+      const next = new Set(state.expandedCategories);
+      for (const id of action.payload) next.add(id);
+      return { ...state, expandedCategories: next };
+    }
     default:
       return state;
   }
 }
 
-// --- Context ---
 const CategoriesContext = createContext<CategoriesContextValue | null>(null);
 
-// --- Helper ---
-function buildCategoryTree(cats: Category[]): CategoryWithChildren[] {
-  const topLevels = cats
-    .filter(c => !c.parentId)
-    .sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0));
-  const subcategories = cats.filter(c => c.parentId);
-  return topLevels.map(cat => ({
-    ...cat,
-    children: subcategories
-      .filter(sub => sub.parentId === cat.id)
-      .sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0)),
-  }));
-}
-
-// --- Provider ---
 export function CategoriesProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
+  const catalogQuery = useCatalogQuery();
+  const { features } = useConfigContext();
   const [state, dispatch] = useReducer(categoriesReducer, {
-    categories: [],
-    unlockedCategoryIds: new Set(),
-    expandedCategories: new Set(),
+    unlockedCategoryIds: new Set<string>(),
+    expandedCategories: new Set<string>(),
   });
 
-  const { authToken } = useAuthContext();
+  const categories = catalogQuery.data?.categories ?? [];
+  const categoryTree = useMemo(() => buildCategoryTree(categories), [categories]);
+  const defaultExpandDepth = Number.isFinite(Number(features?.categoryDefaultExpandDepth))
+    ? Number(features?.categoryDefaultExpandDepth)
+    : 0;
+  const defaultExpandedIds = useMemo(
+    () => collectExpandableIds(categoryTree, defaultExpandDepth),
+    [categoryTree, defaultExpandDepth],
+  );
+  const previousDepthRef = useRef(defaultExpandDepth);
+  const appliedDefaultIdsRef = useRef<Set<string>>(new Set());
 
-  const initCategories = useCallback((categories: Category[]) => {
-    dispatch({ type: 'SET_CATEGORIES', payload: categories });
-  }, []);
+  useEffect(() => {
+    const depthChanged = previousDepthRef.current !== defaultExpandDepth;
+    previousDepthRef.current = defaultExpandDepth;
+    if (depthChanged) {
+      appliedDefaultIdsRef.current = new Set(defaultExpandedIds);
+      dispatch({ type: 'SET_EXPANDED', payload: defaultExpandedIds });
+      return;
+    }
+    const pending = new Set<string>();
+    for (const id of defaultExpandedIds) {
+      if (!appliedDefaultIdsRef.current.has(id)) pending.add(id);
+    }
+    if (pending.size === 0) return;
+    for (const id of pending) appliedDefaultIdsRef.current.add(id);
+    dispatch({ type: 'MERGE_EXPANDED', payload: pending });
+  }, [defaultExpandDepth, defaultExpandedIds]);
 
-  const addCategory = useCallback((cat: Category) => {
-    dispatch({ type: 'ADD_CATEGORY', payload: cat });
-  }, []);
+  const patchCatalog = useCallback(
+    (updater: (catalog: CatalogData) => CatalogData) => {
+      queryClient.setQueryData<CatalogData>(CATALOG_QUERY_KEY, (old) => (old ? updater(old) : old));
+    },
+    [queryClient],
+  );
 
-  const updateCategory = useCallback((cat: Category) => {
-    dispatch({ type: 'UPDATE_CATEGORY', payload: cat });
-  }, []);
+  const createCategory = useCallback(
+    async (payload: { name: string; icon?: string; parentId?: string | null; weight?: number; password?: string }) => {
+      const result = await categoriesApi.createCategory(payload);
+      patchCatalog((catalog) => ({ ...catalog, categories: [...catalog.categories, result.category] }));
+      return result.category;
+    },
+    [patchCatalog],
+  );
 
-  const deleteCategory = useCallback((id: string) => {
-    dispatch({ type: 'DELETE_CATEGORY', payload: id });
+  const updateCategory = useCallback(
+    async (id: string, payload: categoriesApi.CategoryUpdatePayload) => {
+      const result = await categoriesApi.updateCategory(id, payload);
+      patchCatalog((catalog) => ({
+        ...catalog,
+        categories: catalog.categories.map((item) => (item.id === id ? result.category : item)),
+      }));
+      return result.category;
+    },
+    [patchCatalog],
+  );
+
+  const deleteCategory = useCallback(
+    async (id: string) => {
+      await categoriesApi.deleteCategory(id);
+      patchCatalog((catalog) => ({
+        ...catalog,
+        categories: catalog.categories.filter((item) => item.id !== id),
+        links: catalog.links.map((link) =>
+          link.categoryId === id ? { ...link, categoryId: 'common' } : link,
+        ),
+      }));
+    },
+    [patchCatalog],
+  );
+
+  const syncCategories = useCallback(
+    async (nextCategories: Array<Category & { password?: string; clearPassword?: boolean }>) => {
+      const result = await categoriesApi.syncCategories(nextCategories);
+      const validIds = new Set(result.categories.map((item) => item.id));
+      patchCatalog((catalog) => ({
+        ...catalog,
+        categories: result.categories,
+        links: catalog.links.map((link) =>
+          validIds.has(link.categoryId) ? link : { ...link, categoryId: 'common' },
+        ),
+      }));
+      return result.categories;
+    },
+    [patchCatalog],
+  );
+
+  const verifyPassword = useCallback(async (id: string, password: string) => {
+    const result = await categoriesApi.verifyCategoryPassword(id, password);
+    return Boolean(result.valid);
   }, []);
 
   const unlockCategory = useCallback((id: string) => {
@@ -112,41 +169,23 @@ export function CategoriesProvider({ children }: { children: React.ReactNode }) 
     dispatch({ type: 'TOGGLE_EXPAND', payload: id });
   }, []);
 
-  const persist = useCallback((categories: Category[], links: LinkItem[]) => {
-    localStorage.setItem(STORAGE_KEYS.LOCAL_STORAGE_KEY, JSON.stringify({ links, categories }));
-    if (authToken) {
-      fetch(API_ENDPOINTS.STORAGE, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-auth-password': authToken,
-        },
-        body: JSON.stringify({ links, categories }),
-      }).catch(e => console.error('Sync categories failed:', e));
-    }
-  }, [authToken]);
+  const value: CategoriesContextValue = {
+    ...state,
+    categories,
+    categoryTree,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    syncCategories,
+    verifyPassword,
+    unlockCategory,
+    toggleExpand,
+    buildCategoryTree,
+  };
 
-  const setCategoriesAndSync = useCallback((categories: Category[], links: LinkItem[]) => {
-    dispatch({ type: 'SET_CATEGORIES', payload: categories });
-    persist(categories, links);
-  }, [persist]);
-
-  const categoryTree = useMemo(() => buildCategoryTree(state.categories), [state.categories]);
-
-  return (
-    <CategoriesContext.Provider value={{
-      ...state,
-      initCategories,
-      addCategory, updateCategory, deleteCategory,
-      unlockCategory, toggleExpand, setCategoriesAndSync,
-      categoryTree, buildCategoryTree,
-    }}>
-      {children}
-    </CategoriesContext.Provider>
-  );
+  return <CategoriesContext.Provider value={value}>{children}</CategoriesContext.Provider>;
 }
 
-// --- Hook ---
 export function useCategoriesContext() {
   const ctx = useContext(CategoriesContext);
   if (!ctx) throw new Error('useCategoriesContext must be used within CategoriesProvider');

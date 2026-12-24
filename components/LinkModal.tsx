@@ -1,24 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Sparkles, Loader2, Pin, Wand2, Trash2 } from 'lucide-react';
 import { LinkItem, Category, AIConfig, IconSourceType, IconConfig } from '../types';
 import { generateLinkDescription, suggestCategory } from '../services/geminiService';
+import { buildCategoryTree, flattenCategoryTree } from '../src/utils/categoryTree';
 import { toast } from './Toast';
-import { STORAGE_KEYS } from '../src/constants';
+import { uploadIconFile, uploadIconFromUrl } from '../src/api/icons';
 
 interface LinkModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (link: Omit<LinkItem, 'id' | 'createdAt'>) => void;
-  onDelete?: (id: string) => void;
+  onSave: (link: Omit<LinkItem, 'createdAt'> & { id?: string }) => void | Promise<void>;
+  onDelete?: (id: string) => void | Promise<boolean | void>;
   categories: Category[];
   initialData?: LinkItem;
+  prefillData?: Partial<LinkItem>;
   aiConfig: AIConfig;
   defaultCategoryId?: string;
   iconConfig?: IconConfig;
   supportsUpload?: boolean;
 }
 
-const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete, categories, initialData, aiConfig, defaultCategoryId, iconConfig, supportsUpload = true }) => {
+const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete, categories, initialData, prefillData, aiConfig, defaultCategoryId, iconConfig, supportsUpload = true }) => {
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
   const [description, setDescription] = useState('');
@@ -27,6 +29,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
   const [icon, setIcon] = useState('');
   const [iconType, setIconType] = useState<IconSourceType>('google');
   const [isUploading, setIsUploading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const [customIconUrl, setCustomIconUrl] = useState('');
   const [edgeoneBlobUrl, setEdgeoneBlobUrl] = useState('');
@@ -43,43 +46,19 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
     setIsUploading(true);
     try {
-      const authToken = localStorage.getItem(STORAGE_KEYS.AUTH_KEY) || localStorage.getItem('authToken') || '';
       const currentCategory = categories.find(c => c.id === categoryId);
       const categoryName = currentCategory ? currentCategory.name : 'common';
-
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('categoryName', categoryName);
-      formData.append('platform', targetType === 'upload-cloudflare' ? 'cloudflare' : 'edgeone');
-
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'x-auth-password': authToken
-        },
-        body: formData
-      });
-
-      if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || '上传失败');
-      }
-
-      const result = await response.json();
-      if (result.success && result.url) {
-        setIcon(result.url);
-        if (targetType === 'upload-edgeone') {
-          setEdgeoneBlobUrl(result.url);
-        } else {
-          setCloudflareR2Url(result.url);
-        }
-        toast.success('图标上传成功！');
+      const result = await uploadIconFile(file, categoryName);
+      setIcon(result.url);
+      if (targetType === 'upload-edgeone') {
+        setEdgeoneBlobUrl(result.url);
       } else {
-        throw new Error('未返回有效的图标地址');
+        setCloudflareR2Url(result.url);
       }
+      toast.success('图标上传成功！');
     } catch (err: any) {
       console.error('上传失败:', err);
-      toast.error(`上传失败: ${err.message}`);
+      toast.error(`上传失败: ${err.message || '未知错误'}`);
     } finally {
       setIsUploading(false);
     }
@@ -98,45 +77,21 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
     setIsUploading(true);
     try {
-      const authToken = localStorage.getItem(STORAGE_KEYS.AUTH_KEY) || localStorage.getItem('authToken') || '';
       const currentCategory = categories.find(c => c.id === categoryId);
       const categoryName = currentCategory ? currentCategory.name : 'common';
-
-      const formData = new FormData();
-      formData.append('url', icon.trim());
-      formData.append('categoryName', categoryName);
-      formData.append('platform', targetPlatform);
-
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'x-auth-password': authToken
-        },
-        body: formData
-      });
-
-      if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || '转存失败');
-      }
-
-      const result = await response.json();
-      if (result.success && result.url) {
-        setIcon(result.url);
-        if (targetPlatform === 'edgeone') {
-          setEdgeoneBlobUrl(result.url);
-          setIconType('upload-edgeone');
-        } else {
-          setCloudflareR2Url(result.url);
-          setIconType('upload-cloudflare');
-        }
-        toast.success(`转存到 ${targetPlatform === 'edgeone' ? 'EdgeOne Blob' : 'Cloudflare R2'} 成功！`);
+      const result = await uploadIconFromUrl(icon.trim(), categoryName);
+      setIcon(result.url);
+      if (targetPlatform === 'edgeone') {
+        setEdgeoneBlobUrl(result.url);
+        setIconType('upload-edgeone');
       } else {
-        throw new Error('未返回有效的图标地址');
+        setCloudflareR2Url(result.url);
+        setIconType('upload-cloudflare');
       }
+      toast.success('转存到 Makers Blob 成功！');
     } catch (err: any) {
       console.error('转存失败:', err);
-      toast.error(`转存失败: ${err.message}`);
+      toast.error(`转存失败: ${err.message || '未知错误'}`);
     } finally {
       setIsUploading(false);
     }
@@ -188,47 +143,40 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
     return getSubCategories(categoryId).length > 0;
   };
 
-  // Helper function to get category display name with parent
-  const getCategoryDisplayName = (categoryId: string) => {
-    const category = categories.find(c => c.id === categoryId);
-    if (!category) return '未知分类';
-
-    if (category.isSubcategory && category.parentId) {
-      const parent = categories.find(c => c.id === category.parentId);
-      return parent ? `${parent.name} > ${category.name}` : category.name;
-    }
-
-    return category.name;
-  };
+  const categoryOptions = useMemo(
+    () => flattenCategoryTree(buildCategoryTree(categories)),
+    [categories],
+  );
 
   useEffect(() => {
     if (isOpen) {
-      if (initialData) {
-        setTitle(initialData.title);
-        setUrl(initialData.url);
-        setDescription(initialData.description || '');
-        setCategoryId(initialData.categoryId);
-        setPinned(initialData.pinned || false);
-        setIcon(initialData.icon || '');
-        setWeight(initialData.weight || 0);
-        setPinnedOrder(initialData.pinnedOrder || 0);
+      const source = initialData || prefillData;
+      if (source) {
+        setTitle(source.title || '');
+        setUrl(source.url || '');
+        setDescription(source.description || '');
+        setCategoryId(source.categoryId || defaultCategoryId || categories[0]?.id || 'common');
+        setPinned(source.pinned || false);
+        setIcon(source.icon || '');
+        setWeight(source.weight || 0);
+        setPinnedOrder(source.pinnedOrder || 0);
 
         // 智能还原图标获取方式
         let detectedType: IconSourceType = 'google';
-        if (initialData.iconType) {
-          if (initialData.iconType === 'upload') {
+        if (source.iconType) {
+          if (source.iconType === 'upload' || source.iconType === 'upload-cloudflare') {
             detectedType = 'upload-edgeone';
           } else {
-            detectedType = initialData.iconType as IconSourceType;
+            detectedType = source.iconType as IconSourceType;
           }
         } else {
-          if (initialData.icon?.includes('faviconextractor.com')) {
+          if (source.icon?.includes('faviconextractor.com')) {
             detectedType = 'faviconextractor';
-          } else if (initialData.icon?.includes('google.com/s2/favicons') || initialData.icon?.includes('/api/favicon?domain=')) {
+          } else if (source.icon?.includes('google.com/s2/favicons') || source.icon?.includes('/api/favicon?domain=')) {
             detectedType = 'google';
-          } else if (initialData.icon?.includes('/api/favicon?key=')) {
+          } else if (source.icon?.includes('/api/favicon?key=')) {
             detectedType = 'upload-edgeone';
-          } else if (initialData.icon) {
+          } else if (source.icon) {
             detectedType = 'customurl';
           } else {
             detectedType = 'google';
@@ -237,17 +185,17 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
         setIconType(detectedType);
 
         // 初始化历史记录状态
-        const initialCustom = initialData.customIconUrl || (detectedType === 'customurl' ? initialData.icon : '') || '';
-        const initialEdgeone = initialData.edgeoneBlobUrl || (detectedType === 'upload-edgeone' ? initialData.icon : '') || '';
-        const initialCloudflare = initialData.cloudflareR2Url || (detectedType === 'upload-cloudflare' ? initialData.icon : '') || '';
+        const initialCustom = source.customIconUrl || (detectedType === 'customurl' ? source.icon : '') || '';
+        const initialEdgeone = source.edgeoneBlobUrl || (detectedType === 'upload-edgeone' ? source.icon : '') || '';
+        const initialCloudflare = source.cloudflareR2Url || (detectedType === 'upload-cloudflare' ? source.icon : '') || '';
         
         setCustomIconUrl(initialCustom);
         setEdgeoneBlobUrl(initialEdgeone);
         setCloudflareR2Url(initialCloudflare);
 
-        if (initialData.iconType === 'customapi' && initialData.iconConfig) {
-          setCustomApiUrl((initialData.iconConfig.customApiUrl as string) || '');
-          setCustomApiParam((initialData.iconConfig.customApiParam as 'URL' | 'DOMAIN') || 'URL');
+        if (source.iconType === 'customapi' && source.iconConfig) {
+          setCustomApiUrl((source.iconConfig.customApiUrl as string) || '');
+          setCustomApiParam((source.iconConfig.customApiParam as 'URL' | 'DOMAIN') || 'URL');
         } else {
           setCustomApiUrl('');
           setCustomApiParam('URL');
@@ -278,103 +226,77 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
         setCustomApiParam('URL');
       }
     }
-  }, [isOpen, initialData, categories, defaultCategoryId]);
+  }, [isOpen, initialData, prefillData, categories, defaultCategoryId]);
 
-  // 当URL变化且启用自动获取图标时，自动获取图标
+  // 当URL变化且启用自动获取图标时，自动获取图标（仅自动抓取类型）
   useEffect(() => {
-    if (url && autoFetchIcon && !initialData) {
+    if (
+      url &&
+      autoFetchIcon &&
+      !initialData &&
+      !prefillData?.icon &&
+      (iconType === 'google' || iconType === 'faviconextractor')
+    ) {
       const timer = setTimeout(() => {
-        handleFetchIcon();
+        handleFetchIcon(url);
       }, 500); // 延迟500ms执行，避免频繁请求
       
       return () => clearTimeout(timer);
     }
-  }, [url, autoFetchIcon, initialData]);
+  }, [url, autoFetchIcon, initialData, prefillData?.icon, iconType]);
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!initialData) return;
-    onDelete && onDelete(initialData.id);
-    onClose();
+    const result = await onDelete?.(initialData.id);
+    if (result !== false) onClose();
   };
 
-  // 缓存自定义图标到KV空间
-  const cacheCustomIcon = async (url: string, iconUrl: string) => {
-    try {
-      // 提取域名
-      let domain = url;
-      if (domain.startsWith('http://') || domain.startsWith('https://')) {
-        const urlObj = new URL(domain);
-        domain = urlObj.hostname;
-      }
-      
-      // 将自定义图标保存到KV缓存
-      const authToken = localStorage.getItem('authToken');
-      if (authToken) {
-        await fetch('/api/storage', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-auth-password': authToken
-          },
-          body: JSON.stringify({
-            saveConfig: 'favicon',
-            domain: domain,
-            icon: iconUrl
-          })
-        });
-        console.log(`Custom icon cached for domain: ${domain}`);
-      }
-    } catch (error) {
-      console.log("Failed to cache custom icon", error);
-    }
-  };
-
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!title || !url) return;
-    
-    // 确保URL有协议前缀
+
+    if (!title || !url || isSaving) return;
+
     let finalUrl = url;
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       finalUrl = 'https://' + url;
     }
-    
-    // 保存链接数据
-    onSave({
-      id: initialData?.id || '',
-      title,
-      url: finalUrl,
-      icon,
-      description,
-      categoryId,
-      pinned,
-      weight,
-      pinnedOrder,
-      iconType,
-      iconConfig: iconType === 'customapi' ? { iconType, customApiUrl, customApiParam } : undefined,
-      customIconUrl,
-      edgeoneBlobUrl,
-      cloudflareR2Url
-    });
-    
-    // 如果有自定义图标URL，缓存到KV空间
-    if (icon && !icon.startsWith('/api/favicon') && !icon.includes('faviconextractor.com')) {
-      cacheCustomIcon(finalUrl, icon);
+
+    setIsSaving(true);
+    try {
+      await onSave({
+        id: initialData?.id || '',
+        title,
+        url: finalUrl,
+        icon,
+        description,
+        categoryId,
+        pinned,
+        weight,
+        pinnedOrder,
+        order: initialData?.order ?? 0,
+        iconType,
+        iconConfig: iconType === 'customapi' ? { iconType, customApiUrl, customApiParam } : undefined,
+        customIconUrl,
+        edgeoneBlobUrl,
+        cloudflareR2Url,
+        hidden: initialData?.hidden ?? false,
+      });
+    } catch (error: any) {
+      toast.error(error?.message || '保存失败');
+      setIsSaving(false);
+      return;
     }
-    
-    // 批量模式下不关闭窗口，只显示成功提示
+    setIsSaving(false);
+
     if (batchMode) {
       setShowSuccessMessage(true);
-      // 重置表单，但保留分类和批量模式设置
       setTitle('');
       setUrl('');
       setIcon('');
       setDescription('');
       setPinned(false);
-      // 如果开启自动获取图标，尝试获取新图标
       if (autoFetchIcon && finalUrl) {
-        handleFetchIcon();
+        handleFetchIcon(finalUrl);
       }
     } else {
       onClose();
@@ -383,8 +305,8 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
   const handleAIAssist = async () => {
     if (!url || !title) return;
-    if (!aiConfig.apiKey) {
-        toast.warning("请先点击侧边栏左下角设置图标配置 AI API Key");
+    if (!aiConfig.hasApiKey) {
+        toast.warning('请先在设置面板中配置 AI 选项');
         return;
     }
 
@@ -416,16 +338,18 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
   };
 
   
-  const handleFetchIcon = async () => {
-    if (!url) return;
+  const handleFetchIcon = async (targetUrl?: string) => {
+    const rawUrl = targetUrl || url;
+    if (!rawUrl) return;
+    if (iconType !== 'google' && iconType !== 'faviconextractor') return;
 
     setIsFetchingIcon(true);
     try {
       // 提取域名
-      let domain = url;
+      let domain = rawUrl;
       // 如果URL没有协议前缀，添加https://作为默认协议
-      if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        domain = 'https://' + url;
+      if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
+        domain = 'https://' + rawUrl;
       }
 
       if (domain.startsWith('http://') || domain.startsWith('https://')) {
@@ -439,10 +363,10 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
       switch (iconType) {
         case 'faviconextractor':
         case 'google':
-          iconUrl = `/api/favicon?domain=${domain}`;
+          iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}&source=${iconType}`;
           break;
         default:
-          iconUrl = `/api/favicon?domain=${domain}`;
+          iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}`;
       }
 
       setIcon(iconUrl);
@@ -458,7 +382,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 dark:border-slate-700">
+      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200 dark:border-slate-700">
         <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700">
           <div className="flex items-center gap-2">
             <h3 className="text-lg font-semibold dark:text-white">
@@ -559,12 +483,11 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                   }}
                   className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                 >
-                  <option value="google">Google Favicon API (默认)</option>
+                  <option value="google">自动获取网站图标（默认）</option>
                   <option value="faviconextractor">Favicon Extractor</option>
                   <option value="customurl">自定义图片URL</option>
                   <option value="customapi">自定义API</option>
-                  {supportsUpload && <option value="upload-edgeone">上传到 Edgeone Pages Blob</option>}
-                  {supportsUpload && <option value="upload-cloudflare">上传到 Cloudflare R2</option>}
+                  {supportsUpload && <option value="upload-edgeone">上传到 Makers Blob（EdgeOne 类型）</option>}
                 </select>
 
               {/* 图标输入框 - 根据类型显示不同界面 */}
@@ -590,15 +513,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                         onClick={() => handleConvertUrlToStorage('edgeone')}
                         className="flex-1 py-1.5 px-3 rounded-lg text-xs font-medium bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
                       >
-                        {isUploading ? '正在转存...' : '📥 转存到 EdgeOne Blob'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isUploading}
-                        onClick={() => handleConvertUrlToStorage('cloudflare')}
-                        className="flex-1 py-1.5 px-3 rounded-lg text-xs font-medium bg-purple-50 text-purple-600 border border-purple-200 dark:bg-purple-900/20 dark:text-purple-400 dark:border-purple-800 hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
-                      >
-                        {isUploading ? '正在转存...' : '📥 转存到 Cloudflare R2'}
+                        {isUploading ? '正在转存...' : '转存到 Makers Blob'}
                       </button>
                     </div>
                   )}
@@ -689,7 +604,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                   />
                   <button
                     type="button"
-                    onClick={handleFetchIcon}
+                    onClick={() => handleFetchIcon()}
                     disabled={!url || isFetchingIcon}
                     className="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 flex items-center gap-1 transition-colors"
                   >
@@ -749,13 +664,13 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
             onChange={(e) => setCategoryId(e.target.value)}
             className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
             >
-            {categories
-                .filter(cat => !cat.isSubcategory ? !hasSubCategories(cat.id) : true)
-                .map(cat => (
-                    <option key={cat.id} value={cat.id}>
-                        {cat.isSubcategory ? `└ ${getCategoryDisplayName(cat.id)}` : cat.name}
-                    </option>
-                ))}
+            {categoryOptions.map(option => (
+                <option key={option.category.id} value={option.category.id}>
+                    {option.depth > 0
+                        ? `${'　'.repeat(option.depth)}└ ${option.category.name}`
+                        : option.category.name}
+                </option>
+            ))}
             </select>
           </div>
 
@@ -768,7 +683,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
               className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
               placeholder="数值越小越靠前"
             />
-            <p className="text-[10px] text-slate-400 mt-1">控制在分类中的排序，数值越小越靠前。</p>
+            <p className="text-xs text-slate-400 mt-1">控制在分类中的排序，数值越小越靠前。</p>
           </div>
 
           {pinned && (
@@ -781,7 +696,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                 className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                 placeholder="数值越小越靠前"
               />
-              <p className="text-[10px] text-slate-400 mt-1">控制在置顶区域的排序，数值越小越靠前。</p>
+              <p className="text-xs text-slate-400 mt-1">控制在置顶区域的排序，数值越小越靠前。</p>
             </div>
           )}
 

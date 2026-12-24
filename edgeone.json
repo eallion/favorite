@@ -1,3 +1,58 @@
 {
-  "functionsDirectory": "functions"
+  "outputDirectory": "dist",
+  "integrations": {
+    "postgres": {
+      "migrations": "db/migrations"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/*",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/icons/*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/assets/*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
+  ],
+  "cloudFunctions": {
+    "maxDuration": 60
+  },
+  "schedules": [
+    {
+      "name": "dead-link-check",
+      "cron": "0 4 * * *",
+      "path": "/api/cron/dead-link-check",
+      "method": "POST",
+      "payload": {
+        "task": "dead-link-check"
+      },
+      "timezone": "Asia/Shanghai"
+    }
+  ]
 }

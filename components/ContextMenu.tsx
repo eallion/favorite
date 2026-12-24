@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Copy, QrCode, Edit2, Trash2, Pin } from 'lucide-react';
+import { Copy, QrCode, Edit2, Trash2, Pin, Link2, Activity, Eye, EyeOff } from 'lucide-react';
 import { LinkItem } from '../types';
 
 interface ContextMenuProps {
@@ -8,10 +8,14 @@ interface ContextMenuProps {
   link: LinkItem | null;
   onClose: () => void;
   onCopyLink: () => void;
-  onShowQRCode: (url: string, title: string) => void;
+  onShowQRCode: (link: LinkItem) => void;
   onEdit: () => void;
   onDelete: () => void;
   onTogglePin: () => void;
+  onToggleHidden?: () => void;
+  onCacheIcon?: () => void;
+  onCheckHealth?: () => void;
+  healthCheckEnabled?: boolean;
 }
 
 const ContextMenu: React.FC<ContextMenuProps> = ({
@@ -23,7 +27,11 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   onShowQRCode,
   onEdit,
   onDelete,
-  onTogglePin
+  onTogglePin,
+  onToggleHidden,
+  onCacheIcon,
+  onCheckHealth,
+  healthCheckEnabled = false,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -43,8 +51,6 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
       document.addEventListener('keydown', handleEscape);
-      
-      // 防止页面滚动
       document.body.style.overflow = 'hidden';
     }
 
@@ -57,30 +63,50 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 
   if (!isOpen) return null;
 
-  // 确保菜单位置不会超出屏幕边界
   const adjustedPosition = {
     x: Math.min(position.x, window.innerWidth - 200),
-    y: Math.min(position.y, window.innerHeight - 200)
+    y: Math.min(position.y, window.innerHeight - 340),
   };
 
-  const menuItems = [
+  const items: Array<{
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+    label: string;
+    onClick: () => void;
+    className?: string;
+  }> = [
     { icon: Copy, label: '复制链接', onClick: onCopyLink },
-    { icon: QrCode, label: '显示二维码', onClick: () => link && onShowQRCode(link.url, link.title) },
+    { icon: QrCode, label: '显示二维码', onClick: () => link && onShowQRCode(link) },
     { icon: Edit2, label: '编辑链接', onClick: onEdit },
-    { icon: Pin, label: '置顶/取消置顶', onClick: onTogglePin },
-    { icon: Trash2, label: '删除链接', onClick: onDelete, className: 'text-red-600 dark:text-red-400' }
+    { icon: Pin, label: '置顶 / 取消置顶', onClick: onTogglePin },
   ];
+
+  if (onToggleHidden && link) {
+    items.push({
+      icon: link.hidden ? Eye : EyeOff,
+      label: link.hidden ? '取消隐藏' : '隐藏',
+      onClick: onToggleHidden,
+    });
+  }
+  if (onCacheIcon) {
+    items.push({ icon: Link2, label: '缓存图标到 Blob', onClick: onCacheIcon });
+  }
+  if (healthCheckEnabled && onCheckHealth) {
+    items.push({ icon: Activity, label: '检测链接状态', onClick: onCheckHealth });
+  }
+  items.push({
+    icon: Trash2,
+    label: '删除链接',
+    onClick: onDelete,
+    className: 'text-red-600 dark:text-red-400',
+  });
 
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg py-1 min-w-[160px]"
-      style={{
-        left: adjustedPosition.x,
-        top: adjustedPosition.y
-      }}
+      className="fixed z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg py-1 min-w-[170px]"
+      style={{ left: adjustedPosition.x, top: adjustedPosition.y }}
     >
-      {menuItems.map((item, index) => (
+      {items.map((item, index) => (
         <button
           key={index}
           onClick={(e) => {

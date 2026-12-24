@@ -1,32 +1,98 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Download } from 'lucide-react';
+import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 
 interface QRCodeModalProps {
   isOpen: boolean;
   onClose: () => void;
   url: string;
   title: string;
+  siteIcon?: string;
+  accountIcon?: string;
 }
 
 const QRCodeModal: React.FC<QRCodeModalProps> = ({
   isOpen,
   onClose,
   url,
-  title
+  title,
+  siteIcon,
+  accountIcon,
 }) => {
+  const [centerIcon, setCenterIcon] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const siteIconSrc = (siteIcon || '').trim();
+  const accountIconSrc = (accountIcon || '').trim();
+
+  useEffect(() => {
+    if (!isOpen) {
+      setCenterIcon(null);
+      return;
+    }
+    const candidates = [siteIconSrc, accountIconSrc].filter(Boolean);
+    let cancelled = false;
+    setCenterIcon(null);
+
+    const tryLoad = (index: number) => {
+      if (cancelled || index >= candidates.length) return;
+      const src = candidates[index];
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) setCenterIcon(src);
+      };
+      img.onerror = () => {
+        if (!cancelled) tryLoad(index + 1);
+      };
+      img.src = src;
+    };
+    tryLoad(0);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, siteIconSrc, accountIconSrc]);
+
   if (!isOpen) return null;
 
-  const generateQRCode = () => {
-    // 使用第三方QR码生成服务
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(url)}`;
-    return qrCodeUrl;
-  };
+  const imageSettings = centerIcon
+    ? { src: centerIcon, width: 40, height: 40, excavate: true }
+    : undefined;
+
+  const sanitizeFilename = (value: string) =>
+    value.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'qrcode';
 
   const downloadQRCode = () => {
+    const baseName = sanitizeFilename(title);
+    const canvas = canvasRef.current;
+    if (canvas) {
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `${baseName}_qrcode.png`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return;
+      } catch {
+        // Cross-origin center icons can taint the canvas; fall back to SVG download.
+      }
+    }
+
+    const svg = svgRef.current;
+    if (!svg) return;
+    const serializer = new XMLSerializer();
+    const source = serializer.serializeToString(svg);
+    const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = generateQRCode();
-    link.download = `${title.replace(/[^a-zA-Z0-9]/g, '_')}_qrcode.png`;
+    link.href = objectUrl;
+    link.download = `${baseName}_qrcode.svg`;
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   };
 
   return (
@@ -57,11 +123,26 @@ const QRCodeModal: React.FC<QRCodeModalProps> = ({
 
         {/* QR码 */}
         <div className="flex justify-center mb-4">
-          <img
-            src={generateQRCode()}
-            alt={`${title}的二维码`}
+          <QRCodeCanvas
+            ref={canvasRef}
+            value={url}
+            size={192}
+            level="H"
+            marginSize={2}
+            imageSettings={imageSettings}
             className="w-48 h-48 border-4 border-white dark:border-slate-700 rounded-lg"
+            aria-label={`${title}的二维码`}
           />
+          <div className="hidden" aria-hidden="true">
+            <QRCodeSVG
+              ref={svgRef}
+              value={url}
+              size={192}
+              level="H"
+              marginSize={2}
+              imageSettings={imageSettings}
+            />
+          </div>
         </div>
 
         {/* 操作按钮 */}

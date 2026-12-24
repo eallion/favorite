@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
 
     return {
+      base: process.env.EDGEONE_PREVIEW_ASSET_PREFIX || '/',
       server: {
         port: 3000,
         host: '0.0.0.0',

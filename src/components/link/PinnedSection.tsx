@@ -11,23 +11,23 @@ interface PinnedSectionProps {
   isBatchEditMode: boolean;
   selectedLinks: Set<string>;
   onToggleSelection: (id: string) => void;
-  onEditLink: (link: LinkItem) => void;
-  onDeleteLink: (id: string) => void;
   onContextMenu: (e: React.MouseEvent, link: LinkItem) => void;
   onDragEnd: (event: DragEndEvent) => void;
   sensors: SensorDescriptor<any>[];
-  authToken?: string | null;
   isDraggable?: boolean;
-  isEditMode?: boolean;
-  onWeightChange?: (linkId: string, weight: number) => void;
 }
 
 export function PinnedSection({
   links, viewMode = 'compact', isBatchEditMode, selectedLinks, onToggleSelection,
-  onEditLink, onDeleteLink, onContextMenu, onDragEnd, sensors, authToken,
-  isDraggable = false, isEditMode = false, onWeightChange,
+  onContextMenu, onDragEnd, sensors,
+  isDraggable = false,
 }: PinnedSectionProps) {
-  const sortedLinks = [...(links || [])].sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0));
+  const sortedLinks = [...(links || [])].sort(
+    (a, b) =>
+      (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) ||
+      (a.weight ?? 0) - (b.weight ?? 0) ||
+      (a.order ?? 0) - (b.order ?? 0),
+  );
 
   const gridClass = viewMode === 'detailed'
     ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
@@ -57,13 +57,8 @@ export function PinnedSection({
                 isBatchEditMode={isBatchEditMode}
                 isSelected={selectedLinks.has(link.id)}
                 onToggleSelection={onToggleSelection}
-                onEdit={onEditLink}
-                onDelete={onDeleteLink}
                 onContextMenu={onContextMenu}
-                authToken={authToken}
                 isDraggable={isDraggable}
-                isEditMode={isEditMode}
-                onWeightChange={onWeightChange}
               />
             ))}
           </div>

@@ -1,173 +1,198 @@
-import React, { createContext, useContext, useReducer, useCallback, useMemo } from 'react';
-import { LinkItem, Category } from '../../types';
-import { STORAGE_KEYS, API_ENDPOINTS } from '../constants';
-import { useAuthContext } from './AuthContext';
+import React, { createContext, useContext, useCallback, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Category, CatalogData, LinkItem } from '../../types';
+import { CATALOG_QUERY_KEY, useCatalogQuery } from '../hooks/useCatalogQuery';
+import * as linksApi from '../api/links';
+import { replaceNavigation } from '../api/catalog';
+import { ApiError } from '../api/client';
 
-// --- Types ---
-interface LinksState {
+type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+interface LinksContextValue {
   links: LinkItem[];
-  syncStatus: 'idle' | 'saving' | 'saved' | 'error';
-}
-
-type LinksAction =
-  | { type: 'SET_LINKS'; payload: LinkItem[] }
-  | { type: 'ADD_LINK'; payload: LinkItem }
-  | { type: 'UPDATE_LINK'; payload: LinkItem }
-  | { type: 'DELETE_LINK'; payload: string }
-  | { type: 'DELETE_LINKS'; payload: Set<string> }
-  | { type: 'SET_SYNC_STATUS'; payload: LinksState['syncStatus'] };
-
-interface LinksContextValue extends LinksState {
-  initLinks: (links: LinkItem[]) => void;
-  addLink: (data: Omit<LinkItem, 'id' | 'createdAt'>) => void;
-  updateLink: (link: LinkItem) => void;
-  deleteLink: (id: string) => void;
-  deleteLinks: (ids: Set<string>) => void;
-  updateLinks: (links: LinkItem[]) => void;
-  setLinksAndSync: (links: LinkItem[], categories: Category[]) => void;
+  syncStatus: SyncStatus;
   pinnedLinks: LinkItem[];
   getLinksByCategory: (categoryId: string) => LinkItem[];
+  createLink: (data: linksApi.LinkPayload) => Promise<LinkItem>;
+  updateLink: (id: string, data: Partial<linksApi.LinkPayload>) => Promise<LinkItem>;
+  deleteLink: (id: string) => Promise<void>;
+  deleteLinks: (ids: string[]) => Promise<void>;
+  reorderLinks: (items: Array<Partial<LinkItem> & { id: string }>) => Promise<void>;
+  replaceAll: (links: unknown[], categories: Category[]) => Promise<void>;
+  applyLinkUpdates: (links: LinkItem[]) => void;
+  refreshCatalog: () => Promise<void>;
 }
 
-// --- Reducer ---
-function linksReducer(state: LinksState, action: LinksAction): LinksState {
-  switch (action.type) {
-    case 'SET_LINKS':
-      return { ...state, links: action.payload };
-    case 'ADD_LINK':
-      return { ...state, links: [action.payload, ...state.links] };
-    case 'UPDATE_LINK':
-      return { ...state, links: state.links.map(l => l.id === action.payload.id ? action.payload : l) };
-    case 'DELETE_LINK':
-      return { ...state, links: state.links.filter(l => l.id !== action.payload) };
-    case 'DELETE_LINKS':
-      return { ...state, links: state.links.filter(l => !action.payload.has(l.id)) };
-    case 'SET_SYNC_STATUS':
-      return { ...state, syncStatus: action.payload };
-    default:
-      return state;
-  }
-}
-
-// --- Context ---
 const LinksContext = createContext<LinksContextValue | null>(null);
 
-// --- Provider ---
 export function LinksProvider({ children }: { children: React.ReactNode }) {
-  const [state, dispatch] = useReducer(linksReducer, {
-    links: [],
-    syncStatus: 'idle',
-  });
+  const queryClient = useQueryClient();
+  const catalogQuery = useCatalogQuery();
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
 
-  const { authToken } = useAuthContext();
+  const links = catalogQuery.data?.links ?? [];
 
-  // 初始化（不触发同步）
-  const initLinks = useCallback((links: LinkItem[]) => {
-    dispatch({ type: 'SET_LINKS', payload: links });
-  }, []);
+  const patchCatalog = useCallback(
+    (updater: (catalog: CatalogData) => CatalogData) => {
+      queryClient.setQueryData<CatalogData>(CATALOG_QUERY_KEY, (old) =>
+        old ? updater(old) : old,
+      );
+    },
+    [queryClient],
+  );
 
-  // 同步到云端
-  const syncToCloud = useCallback(async (links: LinkItem[], categories: Category[], token: string) => {
-    dispatch({ type: 'SET_SYNC_STATUS', payload: 'saving' });
+  const refreshCatalog = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY, exact: true });
+  }, [queryClient]);
+
+  const withSyncStatus = useCallback(async <T,>(task: () => Promise<T>): Promise<T> => {
+    setSyncStatus('saving');
     try {
-      const res = await fetch(API_ENDPOINTS.STORAGE, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-auth-password': token,
-        },
-        body: JSON.stringify({ links, categories }),
-      });
-      if (res.status === 401) {
-        dispatch({ type: 'SET_SYNC_STATUS', payload: 'error' });
-        return false;
-      }
-      if (!res.ok) throw new Error('Sync failed');
-      dispatch({ type: 'SET_SYNC_STATUS', payload: 'saved' });
-      setTimeout(() => dispatch({ type: 'SET_SYNC_STATUS', payload: 'idle' }), 2000);
-      return true;
-    } catch (e) {
-      console.error('Sync failed:', e);
-      dispatch({ type: 'SET_SYNC_STATUS', payload: 'error' });
-      return false;
+      const result = await task();
+      setSyncStatus('saved');
+      setTimeout(() => setSyncStatus('idle'), 1500);
+      return result;
+    } catch (error) {
+      setSyncStatus('error');
+      setTimeout(() => setSyncStatus('idle'), 2500);
+      throw error;
     }
   }, []);
 
-  // 持久化：本地 + 云端
-  const persist = useCallback((links: LinkItem[], categories: Category[]) => {
-    localStorage.setItem(STORAGE_KEYS.LOCAL_STORAGE_KEY, JSON.stringify({ links, categories }));
-    if (authToken) {
-      syncToCloud(links, categories, authToken);
-    }
-  }, [authToken, syncToCloud]);
-
-  const addLink = useCallback((data: Omit<LinkItem, 'id' | 'createdAt'>) => {
-    const newLink: LinkItem = {
-      ...data,
-      id: Date.now().toString(),
-      createdAt: Date.now(),
-    };
-    dispatch({ type: 'ADD_LINK', payload: newLink });
-  }, []);
-
-  const updateLink = useCallback((link: LinkItem) => {
-    dispatch({ type: 'UPDATE_LINK', payload: link });
-  }, []);
-
-  const deleteLink = useCallback((id: string) => {
-    dispatch({ type: 'DELETE_LINK', payload: id });
-  }, []);
-
-  const deleteLinks = useCallback((ids: Set<string>) => {
-    dispatch({ type: 'DELETE_LINKS', payload: ids });
-  }, []);
-
-  const updateLinks = useCallback((links: LinkItem[]) => {
-    dispatch({ type: 'SET_LINKS', payload: links });
-  }, []);
-
-  // 设置链接并同步（用于 updateData 场景）
-  const setLinksAndSync = useCallback((links: LinkItem[], categories: Category[]) => {
-    dispatch({ type: 'SET_LINKS', payload: links });
-    persist(links, categories);
-  }, [persist]);
-
-  // 置顶链接
-  const pinnedLinks = useMemo(() =>
-    state.links
-      .filter(l => l.pinned)
-      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0)),
-    [state.links]
-  );
-
-  // 按分类获取链接（按 weight 排序，weight 相同按 order 排序）
-  const getLinksByCategory = useCallback((categoryId: string) =>
-    state.links
-      .filter(l => l.categoryId === categoryId)
-      .sort((a, b) => {
-        const wa = a.weight ?? Infinity;
-        const wb = b.weight ?? Infinity;
-        if (wa !== wb) return wa - wb;
-        return (a.order ?? 0) - (b.order ?? 0);
+  const createLink = useCallback(
+    (data: linksApi.LinkPayload) =>
+      withSyncStatus(async () => {
+        const result = await linksApi.createLink(data);
+        patchCatalog((catalog) => ({ ...catalog, links: [result.link, ...catalog.links] }));
+        return result.link;
       }),
-    [state.links]
+    [patchCatalog, withSyncStatus],
   );
 
-  return (
-    <LinksContext.Provider value={{
-      ...state,
-      initLinks,
-      addLink, updateLink, deleteLink, deleteLinks,
-      updateLinks, setLinksAndSync, pinnedLinks, getLinksByCategory,
-    }}>
-      {children}
-    </LinksContext.Provider>
+  const updateLink = useCallback(
+    (id: string, data: Partial<linksApi.LinkPayload>) =>
+      withSyncStatus(async () => {
+        const result = await linksApi.updateLink(id, data);
+        patchCatalog((catalog) => ({
+          ...catalog,
+          links: catalog.links.map((item) => (item.id === id ? result.link : item)),
+        }));
+        return result.link;
+      }),
+    [patchCatalog, withSyncStatus],
   );
+
+  const deleteLink = useCallback(
+    (id: string) =>
+      withSyncStatus(async () => {
+        await linksApi.deleteLink(id);
+        patchCatalog((catalog) => ({
+          ...catalog,
+          links: catalog.links.filter((item) => item.id !== id),
+        }));
+      }),
+    [patchCatalog, withSyncStatus],
+  );
+
+  const deleteLinks = useCallback(
+    (ids: string[]) =>
+      withSyncStatus(async () => {
+        if (ids.length === 0) return;
+        await linksApi.batchDeleteLinks(ids);
+        const idSet = new Set(ids);
+        patchCatalog((catalog) => ({
+          ...catalog,
+          links: catalog.links.filter((item) => !idSet.has(item.id)),
+        }));
+      }),
+    [patchCatalog, withSyncStatus],
+  );
+
+  const reorderLinks = useCallback(
+    (items: Array<Partial<LinkItem> & { id: string }>) =>
+      withSyncStatus(async () => {
+        await linksApi.reorderLinks(items);
+        const map = new Map(items.map((item) => [item.id, item]));
+        patchCatalog((catalog) => ({
+          ...catalog,
+          links: catalog.links.map((link) => {
+            const next = map.get(link.id);
+            return next ? { ...link, ...next } : link;
+          }),
+        }));
+      }),
+    [patchCatalog, withSyncStatus],
+  );
+
+  const replaceAll = useCallback(
+    async (nextLinks: unknown[], nextCategories: Category[]) => {
+      await replaceNavigation(nextLinks, nextCategories);
+      await refreshCatalog();
+    },
+    [refreshCatalog],
+  );
+
+  const applyLinkUpdates = useCallback(
+    (updatedLinks: LinkItem[]) => {
+      if (updatedLinks.length === 0) return;
+      const map = new Map(updatedLinks.map((link) => [link.id, link]));
+      patchCatalog((catalog) => ({
+        ...catalog,
+        links: catalog.links.map((link) => map.get(link.id) || link),
+      }));
+    },
+    [patchCatalog],
+  );
+
+  const pinnedLinks = useMemo(
+    () =>
+      links
+        .filter((link) => link.pinned)
+        .sort(
+          (a, b) =>
+            (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) ||
+            (a.weight ?? 0) - (b.weight ?? 0) ||
+            (a.order ?? 0) - (b.order ?? 0),
+        ),
+    [links],
+  );
+
+  const getLinksByCategory = useCallback(
+    (categoryId: string) =>
+      links
+        .filter((link) => link.categoryId === categoryId)
+        .sort(
+          (a, b) =>
+            (a.weight ?? 0) - (b.weight ?? 0) ||
+            (a.order ?? 0) - (b.order ?? 0),
+        ),
+    [links],
+  );
+
+  const value: LinksContextValue = {
+    links,
+    syncStatus,
+    pinnedLinks,
+    getLinksByCategory,
+    createLink,
+    updateLink,
+    deleteLink,
+    deleteLinks,
+    reorderLinks,
+    replaceAll,
+    applyLinkUpdates,
+    refreshCatalog,
+  };
+
+  return <LinksContext.Provider value={value}>{children}</LinksContext.Provider>;
 }
 
-// --- Hook ---
 export function useLinksContext() {
   const ctx = useContext(LinksContext);
   if (!ctx) throw new Error('useLinksContext must be used within LinksProvider');
   return ctx;
+}
+
+export function isApiError(error: unknown): error is ApiError {
+  return error instanceof ApiError;
 }

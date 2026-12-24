@@ -1,0 +1,16 @@
+{
+  "name": "favorite Functions",
+  "private": true,
+  "type": "module",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["cloud-functions/**/*.js"]
+}

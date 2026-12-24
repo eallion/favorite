@@ -1,29 +1,30 @@
 import React, { useCallback, useState } from 'react';
-import { LayoutGrid, Settings, Upload, X, Loader2, CheckCircle2, AlertCircle, Lock, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { LayoutGrid, X, Lock, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useCategoriesContext, CategoryWithChildren } from '../../contexts/CategoriesContext';
 import { useConfigContext } from '../../contexts/ConfigContext';
-import { useAuthContext } from '../../contexts/AuthContext';
-import { useLinksContext } from '../../contexts/LinksContext';
 import Icon from '../../../components/Icon';
 import { Category } from '../../../types';
+import { getNavigationNameThemeClass, getNavigationNameThemeStyle } from '../../utils/navigationThemes';
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
   activeCategoryId: string | null;
-  onOpenCatManager: () => void;
-  onOpenBackup: () => void;
   onUnlockCategory: (cat: Category) => void;
 }
 
-export function Sidebar({ isOpen, onClose, activeCategoryId, onOpenCatManager, onOpenBackup, onUnlockCategory }: SidebarProps) {
-  const { categoryTree, expandedCategories, toggleExpand, unlockedCategoryIds } = useCategoriesContext();
-  const { showPinnedWebsites, ai } = useConfigContext();
-  const { authToken } = useAuthContext();
-  const { syncStatus } = useLinksContext();
+export function Sidebar({ isOpen, onClose, activeCategoryId, onUnlockCategory }: SidebarProps) {
+  const { categoryTree, categories, expandedCategories, toggleExpand, unlockedCategoryIds } = useCategoriesContext();
+  const { showPinnedWebsites, showCommonCategory, site } = useConfigContext();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const handleCategoryClick = useCallback((cat: CategoryWithChildren) => {
+  const handleCategoryClick = useCallback((cat: CategoryWithChildren, locked = false) => {
+    if (locked) {
+      const parent = cat.parentId ? categories.find((item) => item.id === cat.parentId) : null;
+      onUnlockCategory((parent || cat) as Category);
+      onClose();
+      return;
+    }
     if (cat.children && cat.children.length > 0) {
       toggleExpand(cat.id);
       const targetId = cat.children[0]?.id || cat.id;
@@ -32,18 +33,18 @@ export function Sidebar({ isOpen, onClose, activeCategoryId, onOpenCatManager, o
       document.getElementById(`cat-${cat.id}`)?.scrollIntoView({ behavior: 'smooth' });
     }
     onClose();
-  }, [toggleExpand, onClose]);
+  }, [toggleExpand, onClose, categories, onUnlockCategory]);
 
-  const renderCategoryNode = (cat: CategoryWithChildren, level: number = 0) => {
+  const renderCategoryNode = (cat: CategoryWithChildren, level: number = 0, parentLocked: boolean = false) => {
     const isExpanded = expandedCategories.has(cat.id);
     const isActive = activeCategoryId === cat.id;
     const hasChildren = cat.children && cat.children.length > 0;
-    const isLocked = cat.password && !unlockedCategoryIds.has(cat.id);
+    const isLocked = parentLocked || (cat.hasPassword && !unlockedCategoryIds.has(cat.id));
 
     return (
       <div key={cat.id}>
         <button
-          onClick={() => handleCategoryClick(cat)}
+          onClick={() => handleCategoryClick(cat, isLocked)}
           className={`w-full flex items-center cursor-pointer py-2.5 rounded-xl transition-all group ${
             isActive
               ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-medium'
@@ -68,9 +69,9 @@ export function Sidebar({ isOpen, onClose, activeCategoryId, onOpenCatManager, o
           </div>
         </button>
 
-        {hasChildren && isExpanded && !isCollapsed && (
+        {hasChildren && isExpanded && !isCollapsed && !isLocked && (
           <div className="space-y-1 mt-1">
-            {cat.children.map(child => renderCategoryNode(child as CategoryWithChildren, level + 1))}
+            {cat.children.map(child => renderCategoryNode(child as CategoryWithChildren, level + 1, isLocked))}
           </div>
         )}
       </div>
@@ -89,13 +90,14 @@ export function Sidebar({ isOpen, onClose, activeCategoryId, onOpenCatManager, o
         isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
       }`}>
         {/* Logo */}
-        <div className="h-16 flex items-center justify-center relative border-b border-slate-100 dark:border-slate-700 shrink-0 transition-all duration-300">
+        <div className="h-16 flex items-center justify-center relative border-b border-slate-200 dark:border-slate-700 shrink-0 transition-all duration-300">
           <span 
-            className={`text-xl font-bold bg-gradient-to-r from-blue-500 to-purple-500 bg-clip-text text-transparent flex items-center h-full whitespace-nowrap overflow-hidden transition-all ease-in-out ${
+            className={`text-xl font-bold ${getNavigationNameThemeClass(site?.sidebarNameTheme)} flex items-center h-full whitespace-nowrap overflow-hidden transition-all ease-in-out ${
               isCollapsed ? 'max-w-0 opacity-0 duration-150' : 'max-w-[200px] opacity-100 duration-300 delay-150'
             }`}
+            style={getNavigationNameThemeStyle(site?.sidebarNameTheme, site?.sidebarNameColor)}
           >
-            {ai?.sidebarNavigationName || ai?.navigationName || '蜗牛导航'}
+            {site?.sidebarName || site?.navigationName || '蜗牛导航'}
           </span>
           {isCollapsed && (
             <button onClick={() => setIsCollapsed(false)} className="hidden lg:flex absolute p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-colors cursor-pointer" title="展开侧边栏">
@@ -136,20 +138,13 @@ export function Sidebar({ isOpen, onClose, activeCategoryId, onOpenCatManager, o
           {/* 分类目录标题 */}
           <div className={`flex items-center justify-between px-4 transition-all duration-300 overflow-hidden ${isCollapsed ? 'h-0 opacity-0 mt-0 mb-0' : 'h-10 mt-4 mb-2 opacity-100'}`}>
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider whitespace-nowrap">分类目录</span>
-            {authToken && (
-              <button
-                onClick={onOpenCatManager}
-                className="p-1 text-slate-400 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-700 rounded transition-colors cursor-pointer"
-                title="管理分类"
-              >
-                <Settings size={14} />
-              </button>
-            )}
           </div>
           <div className={`mx-2 border-b border-slate-100 dark:border-slate-700/50 transition-all duration-300 ${isCollapsed ? 'mb-4 mt-2' : 'mb-0 mt-0 h-0 border-transparent opacity-0'}`}></div>
 
           {/* 分类树 */}
-          {categoryTree.map(cat => renderCategoryNode(cat, 0))}
+          {categoryTree
+            .filter((cat) => showCommonCategory !== false || cat.id !== 'common')
+            .map((cat) => renderCategoryNode(cat, 0))}
         </div>
 
         {/* Footer - Spacer or simple copyright if needed */}

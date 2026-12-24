@@ -1,0 +1,123 @@
+{
+  "categories": [
+    {
+      "id": "common",
+      "name": "常用推荐",
+      "icon": "Star",
+      "parentId": null,
+      "weight": 0
+    },
+    {
+      "id": "tools",
+      "name": "工具",
+      "icon": "Wrench",
+      "parentId": null,
+      "weight": 10
+    },
+    {
+      "id": "reading",
+      "name": "阅读",
+      "icon": "BookOpen",
+      "parentId": null,
+      "weight": 20
+    }
+  ],
+  "links": [
+    {
+      "id": "sample-github",
+      "categoryId": "common",
+      "title": "GitHub",
+      "url": "https://github.com/",
+      "description": "代码托管与协作平台",
+      "icon": "/api/favicon?domain=github.com",
+      "iconType": "customurl",
+      "pinned": true,
+      "pinnedOrder": 0,
+      "order": 0,
+      "weight": 0
+    },
+    {
+      "id": "sample-bing",
+      "categoryId": "common",
+      "title": "Bing",
+      "url": "https://www.bing.com/",
+      "description": "必应搜索",
+      "icon": "/api/favicon?domain=bing.com",
+      "iconType": "customurl",
+      "pinned": true,
+      "pinnedOrder": 1,
+      "order": 1,
+      "weight": 0
+    },
+    {
+      "id": "sample-mdn",
+      "categoryId": "tools",
+      "title": "MDN Web Docs",
+      "url": "https://developer.mozilla.org/",
+      "description": "Web 开发文档",
+      "icon": "/api/favicon?domain=developer.mozilla.org",
+      "iconType": "customurl",
+      "pinned": false,
+      "pinnedOrder": null,
+      "order": 0,
+      "weight": 0
+    },
+    {
+      "id": "sample-cloudflare",
+      "categoryId": "tools",
+      "title": "Cloudflare",
+      "url": "https://www.cloudflare.com/",
+      "description": "CDN 与网络安全服务",
+      "icon": "/api/favicon?domain=cloudflare.com",
+      "iconType": "customurl",
+      "pinned": false,
+      "pinnedOrder": null,
+      "order": 1,
+      "weight": 0
+    },
+    {
+      "id": "sample-wikipedia",
+      "categoryId": "reading",
+      "title": "维基百科",
+      "url": "https://zh.wikipedia.org/",
+      "description": "自由的百科全书",
+      "icon": "/api/favicon?domain=zh.wikipedia.org",
+      "iconType": "customurl",
+      "pinned": false,
+      "pinnedOrder": null,
+      "order": 0,
+      "weight": 0
+    },
+    {
+      "id": "sample-hacker-news",
+      "categoryId": "reading",
+      "title": "Hacker News",
+      "url": "https://news.ycombinator.com/",
+      "description": "技术社区新闻",
+      "icon": "/api/favicon?domain=news.ycombinator.com",
+      "iconType": "customurl",
+      "pinned": false,
+      "pinnedOrder": null,
+      "order": 1,
+      "weight": 0
+    }
+  ],
+  "config": {
+    "site": {
+      "siteTitle": "favorite 示例导航",
+      "navigationName": "favorite",
+      "sidebarName": "导航",
+      "faviconUrl": ""
+    },
+    "search": {
+      "mode": "internal",
+      "defaultEngine": "internal",
+      "fallbackEngine": "google",
+      "externalSources": []
+    },
+    "features": {
+      "deadLinkCheckEnabled": false,
+      "deadLinkHideAfter": 0
+    }
+  }
+}

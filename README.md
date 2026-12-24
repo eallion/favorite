@@ -1,184 +1,481 @@
-# 蜗牛个人导航 (CloudNav)
+# 蜗牛个人导航 (favorite)
 
-> [!WARNING]
-> **本项目完全基于 AI 构建，我对项目中的代码一无所知。如果有 Bug 和功能需求请 Fork 后自行处理。**
+**一个运行在 EdgeOne Makers 上的现代化云端导航 / 书签管理页面。**
 
-> [!NOTE]
-> **基于 EdgeOne Pages 开发。对 Cloudflare Pages 和 Vercel 只进行过简单地测试。**
+前端使用 React 19 + TypeScript + Vite + Tailwind CSS 4，服务端使用 EdgeOne Makers Cloud Functions + PostgreSQL + Blob，支持访客浏览、账号登录、多账号权限、TOTP、Passkey、图标管理、死链检测、版本化备份与浏览器扩展。
 
-**一个现代化云端导航 / 书签管理页面。**
+![favorite Screenshot](screenshots/preview.png)
 
-![CloudNav Screenshot](screenshots/preview.png)
+## ✨ 功能特性
 
-## ✨ 特性
-
-- **全分类锚点页面**：所有分类同屏展示，侧边栏一键跳转
-- **前端可视化编辑**：右键菜单 / 拖拽排序 / 批量操作 / 分类管理
-- **访客模式**：普通用户可正常浏览，登录后获得管理权限
-- **KV 按分类存储**：链接按 `links:{category_id}` 拆分存储，读取时自动聚合
-- **多平台部署**：EdgeOne Pages / Cloudflare Pages / Vercel 一键部署
-- **KV 云端存储**：数据持久化，localStorage 缓存 + KV 双向同步
-- **图标缓存**：可抓取网站图标并缓存到 EdgeOne Pages Blob / Cloudflare R2
-- **AI 辅助**：集成 Gemini / OpenAI 兼容 API，自动填充链接描述、智能分类建议
-- **数据导入导出**：Chrome 书签 HTML / JSON 备份 / WebDAV 云同步
-- **丰富小组件**：Mastodon / Memos 动态滚动条、实时天气（和风天气）
-- **个性化**：深色/浅色模式（自动检测系统偏好）、紧凑/详细视图、自定义图标
-- **卡片动效**：从图标提取主色调，hover 时显示彩色边框 and 光晕
-- **骨架屏加载**：加载时显示骨架屏占位，卡片交错淡入动画
+- **全分类锚点页面**：所有分类同屏展示，侧边栏一键跳转，支持多级分类与默认展开深度
+- **置顶与视图**：置顶网站区域、简约 / 详细 / 应用三种视图、深色 / 浅色主题
+- **搜索**：默认站内搜索，可切换站外搜索引擎，支持添加多个自定义搜索引擎
+- **链接管理**：添加、编辑、删除、拖拽排序、批量编辑、批量删除、右键菜单
+- **分类管理**：多级分类、分类图标、分类访问密码、分类排序
+- **图标来源**：支持 EdgeOne Makers Blob、自动获取、Favicon Extractor、DuckDuckGo、IconHorse、Favicon.im、Yandex、Google Favicon V2、Bitwarden、自定义图片 URL、自定义 API
+- **手动图标缓存**：在设置面板手动将外部图标缓存到 EdgeOne Blob，默认优先使用链接卡片自身的图标设置，可勾选全局来源覆盖；不会自动缓存
+- **图标连通性检测**：在设置面板手动检测各图标来源的连通性与延迟
+- **死链检测**：区分正常、已失效、被拦截、不可达四种状态；支持连续失效达到阈值后自动隐藏，也支持右键手动隐藏 / 取消隐藏
+- **隐藏链接**：访客前台不展示隐藏链接，登录用户可见并带“已隐藏”标记，便于管理
+- **账号与安全**：管理员 / 编辑角色、启用禁用、重置密码、重置二次验证、TOTP 两步验证、一次性恢复码、Passkey 登录、头像上传
+- **数据备份**：EdgeOne Makers Blob 版本化备份、WebDAV 云同步、JSON 备份导入导出、Chrome 书签 HTML 导入
+- **存储清理**：查看 EdgeOne 存储用量，一键清理未引用 Blob、失效缓存、过期会话与登录记录
+- **AI 辅助**：服务端代理 OpenAI 兼容端点，自动填写描述、建议分类，支持连接测试与模型列表
+- **小组件**：Mastodon / Memos 滚动 Ticker、实时天气
+- **浏览器扩展**：Chrome / Firefox 扩展通过令牌调用接口添加链接
 
 ## 🧩 浏览器插件
-
-你可以配合 **Chrome** /  **Firefox** 浏览器插件来快速添加书签：
 
 - [eallion/chrome-extension-favorite](https://github.com/eallion/chrome-extension-favorite)
 - [eallion/firefox-extension-favorite](https://github.com/eallion/firefox-extension-favorite)
 
 [![](screenshots/ChromeStore.png)](https://chromewebstore.google.com/detail/nepjakfedadjkpjpideoaobngonilmoi) [![](screenshots/FirefoxAddon.png)](https://addons.mozilla.org/zh-CN/firefox/addon/favorite-assistant/)
 
+插件通过 `POST /api/link` 或 `/api/storage` 添加链接，使用 `EXTENSION_TOKEN` 作为 `x-auth-password` 校验。`/api/storage` 同时兼容 Chrome 与 Firefox 扩展的分类读取、链接读取和保存请求。
+
 ## 🏗️ 技术架构
 
-#### 技术栈
+#### 前端
 
-- React 19
-- TypeScript
-- Vite
-- Tailwind CSS 4
+- React 19 + TypeScript + Vite + Tailwind CSS 4
+- React Query 负责缓存、持久化与失败回滚
+- 拖拽：`@dnd-kit`；确认弹窗：`@radix-ui/react-alert-dialog`
+- 图标：`lucide-react`；二维码：`qrcode.react`
 
-#### Serverless / Storage
+#### 服务端
 
-- **EdgeOne Pages**: Edge Functions + EdgeOne KV
-- **Cloudflare Pages**: Pages Functions + Cloudflare KV
-- **Vercel**: Vercel Functions + Vercel KV (Upstash Redis)
+- **EdgeOne Makers Cloud Functions（Node.js 20+）**
+- **PostgreSQL**：链接、分类、配置、账号、会话、挑战、限流、健康状态
+- **Blob**：图标、上传文件、版本化备份
+- 路由：`hono`；校验：`zod`；Passkey：`@simplewebauthn/*`；TOTP：`otpauth`
+- 安全：scrypt 密码哈希、会话 Token 哈希、TOTP 密钥 AES-256-GCM 加密、SSRF 防护、登录限流、Origin 校验
 
 ```
 ┌──────────────────────────────────────────────┐
 │               Browser (Client)               │
-│                                              │
 │  React 19 + TypeScript + Tailwind CSS 4      │
-│  State: Context + useReducer                 │
-│  DnD: @dnd-kit                               │
-│  Icons: lucide-react                         │
-│                                              │
-│  Data: localStorage (cache) + KV (persist)   │
+│  React Query 缓存 + localStorage 持久化       │
 └──────────────────┬───────────────────────────┘
-                   │ HTTP API
+                   │ fetch（Cookie 会话）
 ┌──────────────────┴───────────────────────────┐
-│     EdgeOne / Cloudflare / Vercel Backend    │
-│                                              │
-│  KV 存储：links:{category_id} 按分类拆分     │
-│  认证：安全随机 Token + 自动清理旧 Token     │
-│  平台适配：多平台 KV 接口抽象（屏蔽底层差异）│
+│        Cloud Functions (Node.js 20+)         │
+│  /api/catalog      公共目录（ETag / 304）     │
+│  /api/favicon      Blob 图标与域名抓取        │
+│  /api/auth/*       账号、TOTP、Passkey        │
+│  /api/*            内容 CRUD、配置、AI、备份  │
+└──────────────────┬───────────────────────────┘
+                   │
+┌──────────────────┴───────────────────────────┐
+│  PostgreSQL（结构化数据） + Blob（图标/备份）  │
 └──────────────────────────────────────────────┘
 ```
 
-## 🚀 部署指南
+## 🚀 部署（推荐：EdgeOne Makers 控制台）
 
-### EdgeOne Pages (推荐)
+部署入口：<https://console.tencentcloud.com/edgeone/makers>
 
-1. Fork 或克隆本仓库。
-2. 在 EdgeOne 控制台创建 Pages 项目。
-3. 构建设置：
-   - 框架预设：`Vite`
-   - 输出目录：`./dist`
-   - 安装命令：`pnpm install`
-   - 编译命令：`pnpm build`
-4. 绑定 KV：创建 KV 命名空间，变量名称设为 `CLOUDNAV_KV`。
-5. 环境变量：设置 `PASSWORD`（管理密码）。
-6. 自托管图标与缓存：
-   - 本项目支持使用 **EdgeOne Pages Blob 存储** 实现网站图标缓存及自定义上传。
-   - **无需手动配置/创建存储空间**，EdgeOne Pages Blob 由 SDK 首次调用时**自动创建**（命名空间归属于当前项目）。
-   - 支持在控制面板的“图标自托管与缓存”中开启/关闭自动抓取缓存（免费用户若担心存储空间超限可以关闭该选项，关闭后仅服务已上传的自定义图标与实时抓取而不写入缓存）。
+推荐使用控制台绑定 GitHub 仓库，推送代码后自动构建与部署。以下步骤按全新项目从零部署编写。
 
-### Cloudflare Pages
+### 0. 准备工作
 
-1. 在 Cloudflare 控制台创建 Pages 项目，连接 GitHub 仓库。
-2. 构建设置：
-   - 框架预设选择 `Other`
-   - 安装命令 `pnpm install`
-   - 输出目录 `dist`。
-3. 创建并绑定 KV：
-   - 导航至 **Workers & Pages** -> **KV** -> **Create a namespace**。
-   - 名字设为 `CLOUDNAV_KV`。
-   - 回到 Pages 项目设置 -> **Settings** -> **Functions** -> **KV namespace bindings**。
-   - 添加绑定：变量名称设为 `CLOUDNAV_KV`，选择刚才创建的命名空间。
-4. 环境变量：
-   - 在项目设置 -> **Environment variables** 中添加 `PASSWORD`（管理密码）。
-5. 自托管图标与缓存：
-   - 本项目支持使用 **Cloudflare R2 对象存储** 实现网站图标缓存及自定义上传。
-   - 导航至 **Workers & Pages** -> **R2** -> **Create bucket**，名字设为 `CLOUDNAV_R2`（或者您喜欢的名字）。
-   - 回到 Pages 项目设置 -> **Settings** -> **Functions** -> **R2 bucket bindings**。
-   - 添加 R2 绑定：变量名称设为 `CLOUDNAV_R2`，选择刚才创建的 R2 存储桶。
-   - 设置环境变量 `UPLOAD_PLATFORM` 值为 `cloudflare`。
-   - 支持在控制面板的“图标自托管与缓存”中开启/关闭自动抓取缓存（免费用户若担心存储空间超限可以关闭该选项，关闭后仅服务已上传的自定义图标与实时抓取而不写入缓存）。
-6. 重新部署。
+- 一个 GitHub 仓库，包含本项目代码
+- 一个 EdgeOne Makers 项目
+- 如需使用自定义域名，准备已备案域名（Passkey 需要 HTTPS 正式域名）
+- 本地可选安装 Node.js 22.x 与 pnpm 8+，用于运行种子脚本或本地开发
 
-### Vercel
+### 1. 导入 Git 仓库
 
-1. 在 Vercel 控制台导入 GitHub 仓库，框架预设选择 `Vite`。
-2. 创建并连接 KV：
-   - 在项目顶部菜单点击 **Storage** -> **Create Database** -> **Upstash for Redis**。
-   - 创建成功后，点击 **Connect** 按钮将其绑定 to 本项目。
-   - Vercel 会自动注入 `KV_URL` 等环境变量。
-3. 环境变量：
-   - 在项目 **Settings** -> **Environment Variables** 中手动添加 `PASSWORD`。
-4. 重新部署。
+1. 登录 EdgeOne Makers 控制台，绑定 GitHub 账号并授权访问本仓库。
+2. 选择「导入 Git 仓库」，选中本项目仓库。
+3. 按下表填写构建配置：
 
-## ⚙️ 环境变量
+| 配置项 | 值 |
+| --- | --- |
+| 根目录 | `./` |
+| 框架预设 | `Vite` |
+| 安装命令 | `pnpm install` |
+| 构建命令 | `pnpm build` |
+| 输出目录 | `dist` |
+| Node.js 版本 | `22.x` |
 
-| 变量 | 说明 | 必填 | 默认值 |
-|------|------|------|--------|
-| `PASSWORD` | 管理后台登录密码 | 是 | - |
-| `ALLOWED_ORIGIN` | CORS 允许的域名 | 否 | `*` |
-| `UPLOAD_PLATFORM` | 上传与图标存储平台，部署到 Cloudflare 时可设为 `cloudflare` | 否 | - |
+`edgeone.json` 已配置 SPA 重写、静态资源缓存头、Cloud Functions 最大执行时间与 PostgreSQL 迁移目录，无需额外修改。
+
+### 2. 创建并绑定 PostgreSQL
+
+1. 在控制台进入「存储 → PostgreSQL」，创建数据库。
+2. 地域选择广州（`ap-guangzhou`，创建后不可修改）。
+3. 进入数据库详情 →「项目绑定」，选择本项目，变量前缀保持默认 `MY_PG`，点击绑定。
+4. 绑定完成后重新部署一次，平台会注入 `MY_PG_URL`、`MY_PG_PUBLISHABLE_KEY`、`MY_PG_SECRET_KEY`。
+
+`edgeone.json` 已声明：
+
+```json
+{
+  "integrations": {
+    "postgres": {
+      "migrations": "db/migrations"
+    }
+  }
+}
+```
+
+部署时会自动按顺序执行 `db/migrations/` 下的幂等 SQL：
+
+- `0001_init.sql`：初始化表、索引、RLS、目录版本触发器与服务端 RPC
+- `0002_user_avatar.sql`：账号头像字段
+- `0003_link_hidden_health_count.sql`：链接隐藏字段、连续死链计数与相关 RPC 更新
+
+迁移失败时，先查看部署日志中的 SQL 错误；修复后重新部署即可，迁移脚本可重复执行。
+
+### 3. 配置 Blob 存储
+
+1. 在控制台进入「存储 → Blob」，确认或创建名为 `favicons` 的存储，用于图标上传与手动缓存。
+2. 如需使用 EdgeOne 存储备份，再创建备份存储，默认名称为 `favorite-backups`；也可以在「设置 → 数据备份」中填写其他名称。
+3. 备份存储不能与图标存储 `favicons` 同名，否则服务端会拒绝。
+4. 如需通过环境变量指定默认备份存储，可配置 `BLOB_BACKUP_STORE`（可选）。
+
+说明：
+
+- 图标 Blob 通过 `/api/favicon?key=` 代理读取，不直接暴露 Blob 对象地址。
+- 图标缓存只在设置面板手动点击按钮时执行，不会在访客访问、保存设置或定时任务中自动写入。
+- 备份文件写入 `backups/<version>.json`，并维护 `backups/index.json` 版本索引。
+
+### 4. 配置环境变量
+
+在「项目设置 → 环境管理 → 生产」中配置以下变量。环境变量修改只对新的部署生效，保存后需要重新部署。
+
+| 变量 | 说明 | 必填 |
+| --- | --- | --- |
+| `DEV_ADMIN_TOKEN` | 首次创建管理员使用的初始化令牌，建议至少 32 字节随机字符串；初始化完成后可保留或移除 | 首次初始化必填 |
+| `COOKIE_SECRET` | 会话签名与密钥派生根密钥，至少 32 字节 | 是 |
+| `APP_ORIGIN` | 正式访问域名，例如 `https://nav.example.com`，不要带末尾斜杠 | 生产必填 |
+| `EXTENSION_TOKEN` | 浏览器扩展调用 `/api/link`、`/api/storage` 的令牌 | 使用扩展时必填 |
+| `AI_API_KEY` | AI 服务端代理密钥，OpenAI 兼容端点；也可在设置面板中填写 | 按需 |
+| `WEBDAV_PASSWORD` | WebDAV 云同步服务端密码 | 使用 WebDAV 时必填 |
+| `CRON_SECRET` | 外部调用 `/api/cron/dead-link-check` 时的校验密钥；EdgeOne 定时任务本身不需要 | 按需 |
+| `BLOB_BACKUP_STORE` | 默认备份存储名称，未设置时使用 `favorite-backups` | 按需 |
+
+`MY_PG_URL`、`MY_PG_PUBLISHABLE_KEY`、`MY_PG_SECRET_KEY` 由 PostgreSQL 绑定自动注入，不需要手动填写。
+
+生成随机密钥示例：
+
+```bash
+openssl rand -base64 48
+# 或
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+### 5. 首次部署与初始化管理员
+
+1. 完成仓库导入、PostgreSQL 绑定、Blob 存储与环境变量配置后，触发一次部署。
+2. 部署完成后打开站点，系统会提示初始化管理员。
+3. 填写 `DEV_ADMIN_TOKEN`、管理员用户名与密码，完成初始化。
+4. 登录后进入右上角账号菜单 →「系统设置」，按需配置站点名称、图标来源、死链检测、AI、WebDAV、备份等。
+
+首次初始化完成后，站点进入正常访客只读浏览状态；登录管理员或编辑账号后可管理内容。
+
+### 6. 初始化数据（可选）
+
+全新项目默认没有链接与分类数据。可以在本地使用种子脚本导入示例数据或备份文件。
+
+先在本地 `.env.local`（已被 `.gitignore` 忽略，不要提交）中配置数据库连接变量，可从控制台数据库绑定信息或 `makers env pull -f .env.local` 获取：
+
+```bash
+MY_PG_URL=...
+MY_PG_SECRET_KEY=...
+```
+
+然后执行：
+
+```bash
+# 导入示例分类、链接与配置
+pnpm seed -- --sample
+
+# 从 favorite_backup.json 导入
+pnpm seed -- --backup /path/to/favorite_backup.json
+
+# 强制重新导入
+pnpm seed -- --force
+
+# 只预览将导入的数量，不写入数据库
+pnpm seed -- --dry-run --sample
+```
+
+`pnpm seed` 会导入分类、链接与公开配置，并写入 `seed_meta` 标记；重复执行默认跳过。示例数据不会自动写入生产数据库，必须显式使用 `--sample`。
+
+### 7. 绑定域名与 Passkey
+
+1. 在控制台「域名管理」绑定已备案的自定义域名。
+2. 将正式访问地址写入 `APP_ORIGIN`，例如 `https://nav.example.com`，然后重新部署。
+3. 登录后在「设置 → 账号与安全」中添加 Passkey。
+4. Passkey 绑定当前域名，域名变更后需要重新注册；本地 `localhost` 可用于开发验证，但生产环境必须使用 HTTPS 正式域名。
+
+`APP_ORIGIN` 同时用于写操作的 Origin 校验，生产环境必须与浏览器实际访问的协议、域名、端口完全一致。
+
+### 8. 定时任务与维护
+
+`edgeone.json` 默认只声明一个定时任务：
+
+| 任务 | 时间 | 路径 | 说明 |
+| --- | --- | --- | --- |
+| `dead-link-check` | 每日 04:00（Asia/Shanghai） | `POST /api/cron/dead-link-check` | 批量检测链接健康状态；需在设置面板开启死链检测 |
+
+说明：
+
+- 死链检测关闭时，定时任务会直接跳过。
+- 图标缓存没有定时任务，只能在设置面板手动触发。
+- 如需从外部系统触发死链检测，可配置 `CRON_SECRET`，并在请求头 `x-cron-secret` 或查询参数 `secret` 中传入。
+- 存储清理在「设置 → 存储清理与死链检测」中执行，仅管理员可操作。
+
+### 9. 部署后检查清单
+
+- [ ] 打开站点，`GET /api/catalog` 返回目录数据，页面正常渲染
+- [ ] 使用 `DEV_ADMIN_TOKEN` 完成管理员初始化并登录
+- [ ] 上传一个图标，确认 `/api/favicon?key=` 能正常返回图片
+- [ ] 在设置面板测试图标来源连通性，确认 EdgeOne Blob 与所需外部来源可用
+- [ ] 在设置面板手动执行一次图标缓存，确认链接卡片图标更新
+- [ ] 开启死链检测并执行一次检测，确认状态标记正常
+- [ ] 在「设置 → 数据备份」上传一次 EdgeOne 备份，确认版本列表可见
+- [ ] 如使用浏览器扩展，确认 `EXTENSION_TOKEN` 已配置且扩展可添加链接
+- [ ] 如使用 Passkey，确认 `APP_ORIGIN` 与正式域名一致并能成功注册
+- [ ] 如使用 WebDAV / AI，确认对应环境变量或设置面板配置可用
+
+### 10. 更新与回滚
+
+- 代码推送到 GitHub 后会自动触发构建与部署。
+- 数据库迁移随部署自动执行；升级前建议先在「设置 → 数据备份」上传一次 EdgeOne 备份。
+- 环境变量修改后需要重新部署才会生效。
+- 如需回滚，可在控制台部署历史中回退版本，或使用 EdgeOne 备份恢复链接、分类与公开配置。
+
+## 🖥️ CLI 部署示例
+
+如果使用 Makers CLI 管理项目，可参考以下命令。Git 集成项目仍推荐通过推送仓库自动部署；CLI 直传项目可使用 `makers deploy`。
+
+```bash
+pnpm install
+makers login
+makers link -n favorite
+
+# 配置生产环境变量（按需替换为真实值）
+makers env set DEV_ADMIN_TOKEN "<random-token>" -e production
+makers env set COOKIE_SECRET "<random-secret>" -e production
+makers env set APP_ORIGIN "https://nav.example.com" -e production
+makers env set EXTENSION_TOKEN "<random-token>" -e production
+
+# 构建并部署
+makers build
+makers deploy -e production
+
+# 可选：创建并绑定 PostgreSQL
+makers db create favorite
+makers db bind <database-id>
+
+# 可选：导入示例数据
+pnpm seed -- --sample
+```
+
+本地联调 Cloud Functions 可使用：
+
+```bash
+makers dev -n favorite
+```
 
 ## 🛠️ 本地开发
 
 ```bash
-# 安装依赖
 pnpm install
-
-# 1. 启动 Vite 开发服务器 (localhost:3000，仅前端)
 pnpm dev
-
-# 2. 模拟 EdgeOne 环境 (需安装 edgeone cli)
-edgeone pages link
-edgeone pages dev
-
-# 3. 模拟 Cloudflare 环境 (需安装 wrangler)
-pnpm build
-wrangler pages dev ./dist --kv CLOUDNAV_KV
-
-# 4. 模拟 Vercel 环境 (需安装 vercel cli)
-# 需要先运行 vercel env pull .env.local 拉取云端 KV 变量
-vercel dev
 ```
 
-### 数据存储说明
+本地开发使用 `.env.local`（已被 `.gitignore` 忽略，不要提交），参考 `.env.example`：
 
-- **KV Key 结构**：链接按分类拆分存储，key 格式为 `links:{category_id}`。
-- **本地模拟**：EdgeOne 使用 CLI 模拟 KV；Vercel 需连接云端测试 KV 或使用 `kvMock.ts`。
-- **首次部署**：系统会使用 `types.ts` 中的 `INITIAL_LINKS` 作为初始演示数据。
+```bash
+DEV_ADMIN_TOKEN=
+EXTENSION_TOKEN=
+AI_API_KEY=
+COOKIE_SECRET=
+WEBDAV_PASSWORD=
+APP_ORIGIN=http://localhost:3000
+```
+
+常用检查命令：
+
+```bash
+pnpm type-check
+pnpm build
+pnpm seed -- --dry-run --sample
+```
+
+前端热更新由 `pnpm dev` 提供；Cloud Functions、PostgreSQL 与 Blob 的完整联调需要在 Makers 环境中验证：
+
+```bash
+makers dev -n <project-name>
+```
+
+## ⚙️ 配置说明
+
+### 图标来源与缓存
+
+设置面板「图标来源与缓存」提供以下能力：
+
+- **图标来源顺序**：EdgeOne Makers Blob 第一项，自动获取第二项；新部署默认仍为自动获取。
+- **自动获取**：优先读取站点 HTML 图标与 `/favicon.ico`，失败时使用 Google / Favicon Extractor 兜底。
+- **外部来源**：Favicon Extractor、DuckDuckGo、IconHorse、Favicon.im、Yandex、Google Favicon V2、Bitwarden。
+- **自定义来源**：自定义图片 URL 模板（支持 `{domain}`、`{url}`）与自定义 API（支持 `URL` 或 `DOMAIN` 参数）。
+- **全局覆盖**：默认关闭。关闭时，手动缓存优先使用每个链接卡片自身的 `iconType`、`iconConfig` 与自定义图标；勾选“使用全局图标来源覆盖链接卡片设置”后，统一使用上方全局来源。
+- **手动缓存**：仅当图标来源为 EdgeOne Blob 时显示“缓存外部图标到 EdgeOne Blob”按钮。点击后按链接卡片设置抓取图标并写入 Blob，更新链接图标地址；已是 Blob 图标、静态 `/icons/*` 图标或空上传图标会跳过。
+- **连通性检测**：点击“检测图标来源连通性”会逐项测试 EdgeOne Blob 与各外部来源，并显示延迟或失败原因。
+- **不会自动缓存**：访问首页、保存设置、定时任务都不会自动写入 Blob；`/api/favicon?domain=` 只读取已有缓存或直接抓取返回，不写入 Blob。
+
+### 死链检测与隐藏
+
+- 链接健康状态分为：`healthy`（正常）、`dead`（404 / 410）、`blocked`（403 / 429 / 503）、`unreachable`（5xx / 网络失败）。
+- 设置面板可开启死链检测，并设置“连续死链多少次后自动隐藏”：
+  - 仅连续检测为 `dead` 时累计次数，其他状态会清零。
+  - 达到阈值后自动设置链接为隐藏；`0` 表示不自动隐藏。
+  - 可在链接右键菜单中手动“隐藏 / 取消隐藏”。
+- 隐藏链接对访客前台过滤，不出现在分类、置顶和搜索结果中；登录用户仍可见并显示“已隐藏”标记，便于取消隐藏。
+- 隐藏属于展示层功能，不替代分类密码或账号权限；`/api/catalog` 仍返回完整目录以支持公共缓存。
+
+### 备份与恢复
+
+设置面板「数据备份」支持：
+
+- **EdgeOne Makers 存储备份**：
+  - 使用独立 Blob 存储（默认 `favorite-backups`，不能与 `favicons` 同名）。
+  - 每次上传生成一个版本：`backups/<version>.json`，并更新 `backups/index.json`。
+  - 版本列表显示创建时间、链接数、分类数、图标数与是否包含图标。
+  - 支持下载最新版本、下载指定版本、恢复、删除指定版本。
+  - 兼容旧版 `favorite_backup.json` 备份文件。
+  - 备份内容包含：`links`、`categories`、`config`（公开设置）、`uploadedIcons`（勾选“备份图标文件”时）。
+  - 恢复时会恢复链接、分类、上传图标与公开设置；AI API Key、WebDAV 密码等密钥不会进入备份。
+- **WebDAV 云同步**：配置 WebDAV 地址、用户名与服务端 `WEBDAV_PASSWORD` 后上传 / 下载备份。
+- **本地导入导出**：导出 `favorite_backup.json`、导入 JSON 备份、导出 / 导入 Chrome 书签 HTML。
+
+### 存储清理
+
+在「设置 → 存储清理与死链检测」中：
+
+- 查看 EdgeOne 存储用量、剩余空间、文件数与未引用文件数。
+- 一键清理未引用的 Blob 图标与失效缓存、PostgreSQL 过期会话 / 挑战 / 登录记录、旧 KV（如已配置）以及浏览器本地目录缓存。
+- 全局清理仅管理员可执行。
+
+### 账号与安全
+
+- 首次初始化使用 `DEV_ADMIN_TOKEN` 创建管理员。
+- 支持管理员 / 编辑两种角色；管理员可创建、启用、禁用、重置密码、重置二次验证、删除账号。
+- 支持 TOTP 两步验证与一次性恢复码。
+- 支持 Passkey（WebAuthn）多设备登录与删除。
+- 支持账号头像上传、密码修改。
+- 密码使用 scrypt 加盐哈希；会话只保存 Token 哈希；TOTP 密钥使用 AES-256-GCM 加密存储。
+- 写操作校验 Origin；生产环境必须正确配置 `APP_ORIGIN`。
+
+### 搜索、AI 与小组件
+
+- 默认使用站内搜索；可切换站外搜索引擎，支持添加多个自定义搜索引擎。
+- AI 使用 OpenAI 兼容端点，可在设置面板配置服务商、Base URL、模型与 API Key，或使用服务端 `AI_API_KEY`。
+- 滚动 Ticker 支持 Mastodon、Memos 与自定义内容。
+- 天气支持今日诗词、和风天气、OpenWeather、Visual Crossing、AccuWeather、Open-Meteo。
+
+## 🔌 API 概览
+
+| 路径 | 方法 | 说明 |
+| --- | --- | --- |
+| `/api/catalog` | GET | 公共目录，返回链接、分类、公开配置与版本信息，支持 ETag / 304 |
+| `/api/favicon?key=` | GET | 读取 Blob 图标 |
+| `/api/favicon?domain=` | GET | 读取已有域名缓存或直接抓取图标，不自动写入 Blob |
+| `/api/auth/*` | GET / POST / PATCH / DELETE | 登录、初始化、TOTP、Passkey、账号管理 |
+| `/api/config` | GET / PUT | 读取 / 保存公开配置 |
+| `/api/links` | POST | 创建链接 |
+| `/api/links/:id` | PATCH / DELETE | 更新 / 删除链接 |
+| `/api/links/batch-delete` | POST | 批量删除链接 |
+| `/api/links/reorder` | POST | 链接排序 |
+| `/api/links/health-check` | POST | 批量死链检测 |
+| `/api/links/:id/health-check` | POST | 单条死链检测 |
+| `/api/links/:id/cache-icon` | POST | 单条手动缓存图标到 Blob |
+| `/api/icons/cache` | POST | 批量手动缓存图标到 Blob |
+| `/api/icons/test-sources` | POST | 手动检测图标来源连通性 |
+| `/api/icons/storage` | GET | 读取 EdgeOne 存储用量 |
+| `/api/storage/cleanup` | POST | 清理全局存储（管理员） |
+| `/api/upload` | POST / DELETE | 上传图标 / 删除未引用 Blob |
+| `/api/upload/url` | POST | 生成 Blob 直传地址 |
+| `/api/navigation/replace` | POST | 整批替换链接与分类（导入 / 恢复） |
+| `/api/blob-backup` | POST | EdgeOne 版本化备份：check / upload / list / download / delete |
+| `/api/ai` | POST | AI 描述、分类建议、连接测试、模型列表 |
+| `/api/webdav` | POST | WebDAV 连接检查、上传、下载 |
+| `/api/cron/dead-link-check` | POST | 死链检测定时任务 |
+| `/api/link` | POST | 浏览器扩展添加链接（`EXTENSION_TOKEN`） |
+| `/api/storage` | GET / POST | 浏览器扩展读取 / 保存分类与链接（`EXTENSION_TOKEN`） |
+
+## 📦 数据与存储
+
+- **PostgreSQL**：链接、分类、配置、账号、会话、挑战、限流、健康状态、目录版本。
+- **Blob `favicons`**：用户上传图标、手动缓存图标；统一使用强一致读取。
+- **Blob `favorite-backups`（默认）**：版本化备份文件与索引；可在设置中修改名称。
+- **静态图标**：535 个历史图标位于 `public/icons/`，走 CDN 长缓存。
+- **备份格式**：`backups/<version>.json` 保存完整备份载荷，`backups/index.json` 保存版本元数据列表。
+- **账号安全**：密码使用 scrypt 加盐哈希；会话只保存 Token 哈希；TOTP 密钥使用 AES-256-GCM 加密存储。
 
 ## 📁 项目结构
 
 ```
-├── api/                       # Vercel Serverless Functions (TypeScript)
-├── functions/api/             # EdgeOne / Cloudflare Pages Functions (JavaScript)
-├── components/                # 通用 UI 组件 (Modal, Toast, ErrorBoundary, 小组件等)
-├── services/                  # 前端业务逻辑 (AI, 书签解析, 导出, WebDAV 等)
+├── cloud-functions/api/       # Cloud Functions 入口与共享模块
+│   ├── catalog.js             # 公共目录（ETag / 304）
+│   ├── favicon.js             # Blob 图标读取与域名抓取
+│   ├── auth/[[default]].js    # 账号、TOTP、Passkey、账号管理
+│   ├── [[default]].js         # 内容 CRUD、配置、AI、WebDAV、备份、健康检测
+│   └── _shared/               # 数据库、鉴权、Blob、SSRF、备份等共享模块
+├── db/migrations/             # 幂等 DDL 与 SQL 函数
+│   ├── 0001_init.sql
+│   ├── 0002_user_avatar.sql
+│   └── 0003_link_hidden_health_count.sql
+├── scripts/seed.mjs           # 种子 / 备份导入脚本
+├── components/                # 通用 UI 组件
+├── services/                  # AI、书签解析、导出、WebDAV、Blob 备份
 ├── src/
-│   ├── components/            # 核心业务组件 (layout, category, link)
-│   ├── contexts/              # React Context 状态管理 (Auth, Links, Categories, Config)
-│   ├── hooks/                 # 自定义 Hooks (Search, DragSort, DataSync)
-│   ├── utils/                 # 工具函数 (Config, Security, ColorExtractor)
-│   └── constants/             # 常量定义
-├── public/                    # 静态资源
-├── App.tsx                    # 应用入口
-├── types.ts                   # 类型定义 & 初始数据
-├── vercel.json                # Vercel 部署配置
-├── edgeone.json               # EdgeOne Pages 配置
-└── package.json               # 项目依赖
+│   ├── api/                   # 前端 API 客户端
+│   ├── components/            # 布局、分类、链接组件
+│   ├── contexts/              # Auth / Config / Links / Categories
+│   ├── hooks/                 # 目录查询、搜索、拖拽排序
+│   ├── lib/                   # React Query 客户端
+│   └── utils/                 # 颜色提取等工具
+├── public/icons/              # 历史静态图标
+├── edgeone.json               # Makers 项目配置与定时任务
+└── package.json
 ```
+
+## ❓ 常见问题
+
+**部署后接口返回 503，提示环境变量未配置？**
+检查 `COOKIE_SECRET`、`APP_ORIGIN`、`DEV_ADMIN_TOKEN`、`EXTENSION_TOKEN` 等变量是否在「生产」环境配置，并在修改后重新部署。`MY_PG_URL` / `MY_PG_SECRET_KEY` 需要先完成 PostgreSQL 绑定并重新部署。
+
+**Passkey 无法注册或登录？**
+确认 `APP_ORIGIN` 与浏览器实际访问地址完全一致（协议、域名、端口），生产环境使用 HTTPS；域名变更后需要重新注册 Passkey。
+
+**图标上传或缓存失败？**
+确认 Blob 存储 `favicons` 已创建并可用；在设置面板点击“检测图标来源连通性”检查来源；手动缓存只处理非静态、非已有 Blob、非空上传的链接。
+
+**为什么保存设置后没有自动缓存图标？**
+图标缓存是手动操作，只在设置面板点击“缓存外部图标到 EdgeOne Blob”时执行；保存设置、访问首页和定时任务都不会自动缓存。
+
+**为什么死链检测没有自动隐藏链接？**
+自动隐藏只统计连续 `dead`（404 / 410）次数；`blocked`、`unreachable` 不计入。确认“连续死链多少次后自动隐藏”大于 0，并已开启死链检测。
+
+**隐藏链接为什么访客看不到、登录后能看到？**
+隐藏链接用于前台展示过滤：访客不展示，登录用户可见并带“已隐藏”标记，方便取消隐藏。隐藏不是访问控制，敏感内容请使用分类密码或账号权限。
+
+**EdgeOne 备份提示存储名称冲突？**
+备份存储不能使用 `favicons`，请使用其他名称，例如 `favorite-backups`。
+
+**种子脚本提示缺少 `MY_PG_URL` / `MY_PG_SECRET_KEY`？**
+在本地 `.env.local` 中配置数据库连接变量，或通过 `makers env pull -f .env.local` 拉取后再执行 `pnpm seed`。
+
+**浏览器扩展调用失败？**
+确认已配置 `EXTENSION_TOKEN`，扩展请求使用 `x-auth-password` 传入同一令牌，并重新部署使变量生效。
+
+**AI 功能提示未配置密钥？**
+在设置面板填写 API Key，或在生产环境配置 `AI_API_KEY` 后重新部署。
 
 ## Inspiration
 

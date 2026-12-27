@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { X, Sparkles, Loader2, Pin, Wand2, Trash2 } from 'lucide-react';
 import { LinkItem, Category, AIConfig, IconSourceType, IconConfig } from '../types';
 import { generateLinkDescription, suggestCategory } from '../services/geminiService';
 import { buildCategoryTree, flattenCategoryTree } from '../src/utils/categoryTree';
 import { toast } from './Toast';
-import { uploadIconFile, uploadIconFromUrl } from '../src/api/icons';
+import { fetchIconToBlob, uploadIconFile, uploadIconFromUrl } from '../src/api/icons';
 
 interface LinkModalProps {
   isOpen: boolean;
@@ -20,6 +20,16 @@ interface LinkModalProps {
   supportsUpload?: boolean;
 }
 
+function normalizeHttpUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+function isAutoFetchIconType(type: IconSourceType): boolean {
+  return type === 'google' || type === 'faviconextractor' || type === 'upload-edgeone';
+}
+
 const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete, categories, initialData, prefillData, aiConfig, defaultCategoryId, iconConfig, supportsUpload = true }) => {
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
@@ -30,10 +40,18 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
   const [iconType, setIconType] = useState<IconSourceType>('google');
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isFetchingIcon, setIsFetchingIcon] = useState(false);
 
   const [customIconUrl, setCustomIconUrl] = useState('');
   const [edgeoneBlobUrl, setEdgeoneBlobUrl] = useState('');
   const [cloudflareR2Url, setCloudflareR2Url] = useState('');
+  const [customApiUrl, setCustomApiUrl] = useState('');
+  const [customApiParam, setCustomApiParam] = useState<'URL' | 'DOMAIN'>('URL');
+  const iconFetchSeq = useRef(0);
+  const manualUploadRef = useRef(false);
+  const autoFetchedUrlRef = useRef('');
+  const isSavingRef = useRef(false);
+  const isUploadingRef = useRef(false);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, targetType: 'upload-edgeone' | 'upload-cloudflare') => {
     const file = e.target.files?.[0];
@@ -44,23 +62,33 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
       return;
     }
 
+    const seq = ++iconFetchSeq.current;
+    setIsFetchingIcon(false);
+    isUploadingRef.current = true;
     setIsUploading(true);
     try {
       const currentCategory = categories.find(c => c.id === categoryId);
       const categoryName = currentCategory ? currentCategory.name : 'common';
       const result = await uploadIconFile(file, categoryName);
+      if (seq !== iconFetchSeq.current) return;
       setIcon(result.url);
       if (targetType === 'upload-edgeone') {
         setEdgeoneBlobUrl(result.url);
       } else {
         setCloudflareR2Url(result.url);
       }
+      manualUploadRef.current = true;
+      autoFetchedUrlRef.current = '';
       toast.success('图标上传成功！');
     } catch (err: any) {
+      if (seq !== iconFetchSeq.current) return;
       console.error('上传失败:', err);
       toast.error(`上传失败: ${err.message || '未知错误'}`);
     } finally {
-      setIsUploading(false);
+      if (seq === iconFetchSeq.current) {
+        isUploadingRef.current = false;
+        setIsUploading(false);
+      }
     }
   };
 
@@ -75,11 +103,15 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
       return;
     }
 
+    const seq = ++iconFetchSeq.current;
+    setIsFetchingIcon(false);
+    isUploadingRef.current = true;
     setIsUploading(true);
     try {
       const currentCategory = categories.find(c => c.id === categoryId);
       const categoryName = currentCategory ? currentCategory.name : 'common';
       const result = await uploadIconFromUrl(icon.trim(), categoryName);
+      if (seq !== iconFetchSeq.current) return;
       setIcon(result.url);
       if (targetPlatform === 'edgeone') {
         setEdgeoneBlobUrl(result.url);
@@ -88,19 +120,22 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
         setCloudflareR2Url(result.url);
         setIconType('upload-cloudflare');
       }
+      manualUploadRef.current = true;
+      autoFetchedUrlRef.current = '';
       toast.success('转存到 Makers Blob 成功！');
     } catch (err: any) {
+      if (seq !== iconFetchSeq.current) return;
       console.error('转存失败:', err);
       toast.error(`转存失败: ${err.message || '未知错误'}`);
     } finally {
-      setIsUploading(false);
+      if (seq === iconFetchSeq.current) {
+        isUploadingRef.current = false;
+        setIsUploading(false);
+      }
     }
   };
 
-  const [customApiUrl, setCustomApiUrl] = useState('');
-  const [customApiParam, setCustomApiParam] = useState<'URL' | 'DOMAIN'>('URL');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isFetchingIcon, setIsFetchingIcon] = useState(false);
   const [autoFetchIcon, setAutoFetchIcon] = useState(true);
   const [batchMode, setBatchMode] = useState(false);
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
@@ -149,6 +184,12 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
   );
 
   useEffect(() => {
+    iconFetchSeq.current += 1;
+    setIsFetchingIcon(false);
+    isUploadingRef.current = false;
+    setIsUploading(false);
+    manualUploadRef.current = false;
+    autoFetchedUrlRef.current = '';
     if (isOpen) {
       const source = initialData || prefillData;
       if (source) {
@@ -228,22 +269,70 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
     }
   }, [isOpen, initialData, prefillData, categories, defaultCategoryId]);
 
-  // 当URL变化且启用自动获取图标时，自动获取图标（仅自动抓取类型）
   useEffect(() => {
-    if (
-      url &&
-      autoFetchIcon &&
-      !initialData &&
-      !prefillData?.icon &&
-      (iconType === 'google' || iconType === 'faviconextractor')
-    ) {
-      const timer = setTimeout(() => {
-        handleFetchIcon(url);
-      }, 500); // 延迟500ms执行，避免频繁请求
-      
-      return () => clearTimeout(timer);
-    }
-  }, [url, autoFetchIcon, initialData, prefillData?.icon, iconType]);
+    iconFetchSeq.current += 1;
+    setIsFetchingIcon(false);
+  }, [url, iconType]);
+
+  const handleFetchIcon = useCallback(
+    async (targetUrl?: string): Promise<string | null> => {
+      const rawUrl = (targetUrl || url || '').trim();
+      if (!rawUrl) return null;
+      if (!isAutoFetchIconType(iconType)) return null;
+      if (iconType === 'upload-edgeone' && !supportsUpload) return null;
+
+      const normalizedUrl = normalizeHttpUrl(rawUrl);
+      const seq = ++iconFetchSeq.current;
+      setIsFetchingIcon(true);
+      try {
+        const result = await fetchIconToBlob({
+          url: normalizedUrl,
+          iconType,
+          iconConfig:
+            iconType === 'customapi'
+              ? { iconType, customApiUrl, customApiParam }
+              : undefined,
+          customIconUrl,
+        });
+        if (seq !== iconFetchSeq.current) return null;
+        setIcon(result.url);
+        setEdgeoneBlobUrl(result.url);
+        manualUploadRef.current = false;
+        autoFetchedUrlRef.current = normalizedUrl;
+        return result.url;
+      } catch (error: any) {
+        if (seq === iconFetchSeq.current) {
+          console.error('Failed to fetch icon', error);
+          toast.error(error?.message || '无法获取图标，请检查URL是否正确');
+        }
+        return null;
+      } finally {
+        if (seq === iconFetchSeq.current) setIsFetchingIcon(false);
+      }
+    },
+    [url, iconType, supportsUpload, customApiUrl, customApiParam, customIconUrl],
+  );
+
+  // 当 URL 变化且启用自动获取图标时，自动获取并保存到 Blob
+  useEffect(() => {
+    if (!isOpen || !url || !autoFetchIcon || initialData || prefillData?.icon) return;
+    const normalizedUrl = normalizeHttpUrl(url);
+    if (!normalizedUrl) return;
+    const shouldFetch =
+      iconType === 'google' ||
+      iconType === 'faviconextractor' ||
+      (iconType === 'upload-edgeone' &&
+        supportsUpload &&
+        !manualUploadRef.current &&
+        autoFetchedUrlRef.current !== normalizedUrl);
+    if (!shouldFetch) return;
+    const timer = setTimeout(() => {
+      if (isSavingRef.current || isUploadingRef.current) return;
+      if (iconType === 'upload-edgeone' && autoFetchedUrlRef.current === normalizedUrl) return;
+      void handleFetchIcon(normalizedUrl);
+    }, 500); // 延迟500ms执行，避免频繁请求
+    return () => clearTimeout(timer);
+  }, [isOpen, url, autoFetchIcon, initialData, prefillData?.icon, iconType, supportsUpload, handleFetchIcon]);
 
   const handleDelete = async () => {
     if (!initialData) return;
@@ -254,20 +343,40 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!title || !url || isSaving) return;
+    if (!title || !url || isSavingRef.current || isUploadingRef.current || isFetchingIcon) return;
 
     let finalUrl = url;
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       finalUrl = 'https://' + url;
     }
 
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
+      let finalIcon = icon || (iconType === 'upload-edgeone' ? edgeoneBlobUrl : '');
+      const normalizedFinalUrl = normalizeHttpUrl(finalUrl);
+      const shouldAutoFetchOnSave =
+        autoFetchIcon &&
+        isAutoFetchIconType(iconType) &&
+        !prefillData?.icon &&
+        (iconType === 'upload-edgeone'
+          ? supportsUpload &&
+            !manualUploadRef.current &&
+            (!finalIcon ||
+              (!initialData && autoFetchedUrlRef.current !== normalizedFinalUrl))
+          : !finalIcon);
+      if (shouldAutoFetchOnSave) {
+        const fetched = await handleFetchIcon(finalUrl);
+        if (fetched) finalIcon = fetched;
+      }
+      const finalEdgeoneBlobUrl = finalIcon.startsWith('/api/favicon?key=')
+        ? finalIcon
+        : edgeoneBlobUrl;
       await onSave({
         id: initialData?.id || '',
         title,
         url: finalUrl,
-        icon,
+        icon: finalIcon,
         description,
         categoryId,
         pinned,
@@ -277,15 +386,17 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
         iconType,
         iconConfig: iconType === 'customapi' ? { iconType, customApiUrl, customApiParam } : undefined,
         customIconUrl,
-        edgeoneBlobUrl,
+        edgeoneBlobUrl: finalEdgeoneBlobUrl,
         cloudflareR2Url,
         hidden: initialData?.hidden ?? false,
       });
     } catch (error: any) {
+      isSavingRef.current = false;
       toast.error(error?.message || '保存失败');
       setIsSaving(false);
       return;
     }
+    isSavingRef.current = false;
     setIsSaving(false);
 
     if (batchMode) {
@@ -295,9 +406,6 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
       setIcon('');
       setDescription('');
       setPinned(false);
-      if (autoFetchIcon && finalUrl) {
-        handleFetchIcon(finalUrl);
-      }
     } else {
       onClose();
     }
@@ -344,47 +452,6 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
         toast.error(e?.message || 'AI 自动填写失败');
     } finally {
         setIsGenerating(false);
-    }
-  };
-
-  
-  const handleFetchIcon = async (targetUrl?: string) => {
-    const rawUrl = targetUrl || url;
-    if (!rawUrl) return;
-    if (iconType !== 'google' && iconType !== 'faviconextractor') return;
-
-    setIsFetchingIcon(true);
-    try {
-      // 提取域名
-      let domain = rawUrl;
-      // 如果URL没有协议前缀，添加https://作为默认协议
-      if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
-        domain = 'https://' + rawUrl;
-      }
-
-      if (domain.startsWith('http://') || domain.startsWith('https://')) {
-        const urlObj = new URL(domain);
-        domain = urlObj.hostname;
-      }
-
-      let iconUrl = '';
-
-      // 根据选择的图标类型生成图标URL
-      switch (iconType) {
-        case 'faviconextractor':
-        case 'google':
-          iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}&source=${iconType}`;
-          break;
-        default:
-          iconUrl = `/api/favicon?domain=${encodeURIComponent(domain)}`;
-      }
-
-      setIcon(iconUrl);
-    } catch (e) {
-      console.error("Failed to fetch icon", e);
-      toast.error("无法获取图标，请检查URL是否正确");
-    } finally {
-      setIsFetchingIcon(false);
     }
   };
 
@@ -493,7 +560,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                   }}
                   className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                 >
-                  <option value="google">自动获取网站图标（默认）</option>
+                  <option value="google">自动获取网站图标（默认，保存到 Blob）</option>
                   <option value="faviconextractor">Favicon Extractor</option>
                   <option value="customurl">自定义图片URL</option>
                   <option value="customapi">自定义API</option>
@@ -575,13 +642,13 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
               {(iconType === 'upload-edgeone' || iconType === 'upload-cloudflare') && (
                 <div className="space-y-2">
-                  <div className="flex gap-2 items-center">
+                  <div className="flex gap-2 items-center flex-wrap">
                     <input
                       type="url"
                       value={icon}
                       readOnly
-                      className="flex-1 p-2 rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-400 text-sm"
-                      placeholder="上传图标后将自动生成路径"
+                      className="flex-1 min-w-[160px] p-2 rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-400 text-sm"
+                      placeholder="上传图标或自动获取后生成路径"
                     />
                     <label className="cursor-pointer px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm transition-colors flex items-center gap-1 font-medium shrink-0">
                       {isUploading ? '正在上传...' : '上传图标'}
@@ -593,6 +660,22 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                         className="hidden"
                       />
                     </label>
+                    {iconType === 'upload-edgeone' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleFetchIcon()}
+                        disabled={!url || isFetchingIcon || isUploading}
+                        className="px-3 py-2 bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/40 rounded-lg text-sm transition-colors flex items-center gap-1 font-medium shrink-0 disabled:opacity-50"
+                        title="自动获取 URL 图标并保存到 Blob"
+                      >
+                        {isFetchingIcon ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Wand2 className="w-4 h-4" />
+                        )}
+                        自动获取
+                      </button>
+                    )}
                   </div>
                   {icon && (
                     <div className="flex items-center gap-2 p-2 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-100 dark:border-slate-700">
@@ -610,12 +693,12 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                     value={icon}
                     onChange={(e) => setIcon(e.target.value)}
                     className="flex-1 p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
-                    placeholder="留空自动获取图标"
+                    placeholder="留空自动获取并保存到 Blob"
                   />
                   <button
                     type="button"
                     onClick={() => handleFetchIcon()}
-                    disabled={!url || isFetchingIcon}
+                    disabled={!url || isFetchingIcon || isUploading}
                     className="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 flex items-center gap-1 transition-colors"
                   >
                     {isFetchingIcon ? (
@@ -639,7 +722,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
                 className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-slate-300 rounded dark:border-slate-600 dark:bg-slate-700"
               />
               <label htmlFor="autoFetchIcon" className="text-sm text-slate-700 dark:text-slate-300">
-                自动获取URL链接的图标
+                自动获取 URL 图标并保存到 Blob
               </label>
             </div>
           </div>
@@ -691,9 +774,9 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
               value={weight}
               onChange={(e) => setWeight(parseInt(e.target.value) || 0)}
               className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
-              placeholder="数值越小越靠前"
+              placeholder="0 默认最后"
             />
-            <p className="text-xs text-slate-400 mt-1">控制在分类中的排序，数值越小越靠前。</p>
+            <p className="text-xs text-slate-400 mt-1">0 表示默认排最后；非 0 数值越小越靠前；相同权重按添加时间排序。</p>
           </div>
 
           {pinned && (
@@ -719,9 +802,10 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
             )}
             <button
               type="submit"
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors shadow-lg shadow-blue-500/30"
+              disabled={isSaving || isUploading || isFetchingIcon}
+              className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white font-medium py-2 px-4 rounded-lg transition-colors shadow-lg shadow-blue-500/30"
             >
-              保存
+              {isSaving ? '保存中...' : '保存'}
             </button>
           </div>
         </form>

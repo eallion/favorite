@@ -67,6 +67,34 @@ export async function cacheIconForLink(db, link, { force = false, iconSource = n
   return { link: mapLinkRow(updated), skipped: null, cached: true, key: storedBlob.key };
 }
 
+export async function fetchAndStoreIcon(
+  db,
+  { url, iconType = 'google', iconConfig = {}, customIconUrl = '' } = {},
+) {
+  if (!url) apiError(400, 'URL_REQUIRED', '缺少链接 URL');
+  const stored = await getSetting(db, 'icon', {}).catch(() => ({}));
+  const fetched = stored?.overrideLinkSource
+    ? await fetchFaviconForDomain(url, stored)
+    : await fetchFaviconForLink({ url, iconType, iconConfig, customIconUrl }, stored);
+  const domain = fetched.domain || (() => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return 'icon';
+    }
+  })();
+  const storedBlob = await putImageBuffer(fetched.buffer, {
+    prefix: 'favicon',
+    basename: domain.replace(/[^a-z0-9.-]/g, '-'),
+  });
+  return {
+    url: storedBlob.url,
+    key: storedBlob.key,
+    mime: storedBlob.mime,
+    source: fetched.source || iconType,
+  };
+}
+
 export async function cleanupBlobKeyIfUnreferenced(db, key) {
   if (!key || !isValidBlobKey(key) || key.startsWith('snapshots/')) return false;
   const referenced = await isBlobKeyReferenced(db, key);

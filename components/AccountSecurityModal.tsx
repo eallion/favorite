@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Loader2, ShieldCheck, KeyRound, Trash2, Plus, Copy, Check } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { startRegistration } from '@simplewebauthn/browser';
-import type { AuthUser, PasskeyCredential } from '../types';
+import type { ApiKeyPermissions, ApiKeySummary, AuthUser, PasskeyCredential } from '../types';
 import { toast } from './Toast';
 import {
   changePassword,
@@ -16,6 +16,7 @@ import {
   webauthnRegisterOptions,
   webauthnRegisterVerify,
 } from '../src/api/auth';
+import { createApiKey, deleteApiKey, listApiKeys } from '../src/api/apiKeys';
 import { useAuthContext } from '../src/contexts/AuthContext';
 import { useConfirm } from './ConfirmDialog';
 
@@ -26,7 +27,7 @@ interface AccountSecurityModalProps {
   embedded?: boolean;
 }
 
-type Section = 'password' | 'totp' | 'passkey';
+type Section = 'password' | 'totp' | 'passkey' | 'apikeys';
 
 const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onClose, user, embedded = false }) => {
   const { refreshAuth } = useAuthContext();
@@ -49,6 +50,16 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
   const [passkeys, setPasskeys] = useState<PasskeyCredential[]>([]);
   const [copied, setCopied] = useState(false);
 
+  const [apiKeys, setApiKeys] = useState<ApiKeySummary[]>([]);
+  const [apiKeyName, setApiKeyName] = useState('');
+  const [apiKeyPermissions, setApiKeyPermissions] = useState<ApiKeyPermissions>({
+    read: true,
+    write: true,
+    delete: false,
+  });
+  const [newApiKeySecret, setNewApiKeySecret] = useState('');
+  const [apiKeyCopied, setApiKeyCopied] = useState(false);
+
   useEffect(() => {
     if (!isOpen) return;
     setSection('password');
@@ -62,6 +73,11 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
     setPasskeyPassword('');
     setPasskeyName('');
     setCopied(false);
+    setApiKeys([]);
+    setApiKeyName('');
+    setApiKeyPermissions({ read: true, write: true, delete: false });
+    setNewApiKeySecret('');
+    setApiKeyCopied(false);
   }, [isOpen]);
 
   const loadPasskeys = async () => {
@@ -82,10 +98,20 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
     }
   };
 
+  const loadApiKeys = async () => {
+    try {
+      const result = await listApiKeys();
+      setApiKeys(result.keys || []);
+    } catch (error: any) {
+      toast.error(error?.message || '加载 API Key 失败');
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     if (section === 'passkey') void loadPasskeys();
     if (section === 'totp') void loadTotpStatus();
+    if (section === 'apikeys' && user.role === 'admin') void loadApiKeys();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, section]);
 
@@ -199,6 +225,47 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
       toast.success('Passkey 已删除');
     });
 
+  const handleCreateApiKey = () =>
+    run(async () => {
+      const name = apiKeyName.trim();
+      if (!name) throw new Error('请输入 API Key 名称');
+      if (!apiKeyPermissions.read && !apiKeyPermissions.write && !apiKeyPermissions.delete) {
+        throw new Error('至少选择一项权限');
+      }
+      const result = await createApiKey({ name, permissions: apiKeyPermissions });
+      setNewApiKeySecret(result.secret);
+      setApiKeyCopied(false);
+      setApiKeyName('');
+      setApiKeyPermissions({ read: true, write: true, delete: false });
+      await loadApiKeys();
+      toast.success('API Key 已创建');
+    });
+
+  const handleDeleteApiKey = (id: string) =>
+    run(async () => {
+      const key = apiKeys.find((item) => item.id === id);
+      const ok = await confirm({
+        title: '删除 API Key',
+        description: `确定删除“${key?.name || 'API Key'}”吗？使用该 Key 的扩展将立即无法访问。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
+      await deleteApiKey(id);
+      await loadApiKeys();
+      toast.success('API Key 已删除');
+    });
+
+  const copyApiKey = async () => {
+    try {
+      await navigator.clipboard.writeText(newApiKeySecret);
+      setApiKeyCopied(true);
+      setTimeout(() => setApiKeyCopied(false), 1500);
+    } catch {
+      toast.error('复制失败，请手动复制');
+    }
+  };
+
   const copyRecoveryCodes = async () => {
     try {
       await navigator.clipboard.writeText(recoveryCodes.join('\n'));
@@ -251,6 +318,11 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
           <button className={tabClass(section === 'passkey')} onClick={() => setSection('passkey')}>
             Passkey
           </button>
+          {user.role === 'admin' && (
+            <button className={tabClass(section === 'apikeys')} onClick={() => setSection('apikeys')}>
+              API Key
+            </button>
+          )}
         </div>
 
         <div className={embedded ? 'p-0 space-y-4' : 'p-6 space-y-4 overflow-y-auto'}>
@@ -444,6 +516,143 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
                 </button>
                 <p className="text-xs text-slate-400">
                   Passkey 使用当前域名作为 RP ID，需在正式 HTTPS 域名下使用。
+                </p>
+              </div>
+            </>
+          )}
+
+          {section === 'apikeys' && user.role === 'admin' && (
+            <>
+              {newApiKeySecret && (
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                      新 API Key（仅显示一次）
+                    </span>
+                    <button onClick={copyApiKey} className="text-amber-700 dark:text-amber-300">
+                      {apiKeyCopied ? <Check size={14} /> : <Copy size={14} />}
+                    </button>
+                  </div>
+                  <code className="block text-xs break-all font-mono text-amber-800 dark:text-amber-200">
+                    {newApiKeySecret}
+                  </code>
+                  <p className="text-xs text-amber-700/80 dark:text-amber-300/80 mt-2">
+                    请立即复制，并填入浏览器扩展的“访问密码”栏；关闭后无法再次查看。
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {apiKeys.length === 0 && (
+                  <p className="text-xs text-slate-400">尚未创建 API Key。</p>
+                )}
+                {apiKeys.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-700/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm text-slate-700 dark:text-slate-200 truncate">{item.name}</p>
+                      <p className="text-xs text-slate-400 font-mono">{item.prefix}…</p>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {item.permissions.read && (
+                          <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/30 text-[10px] font-medium text-blue-600 dark:text-blue-300">
+                            Read
+                          </span>
+                        )}
+                        {item.permissions.write && (
+                          <span className="px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-900/30 text-[10px] font-medium text-green-600 dark:text-green-300">
+                            Write
+                          </span>
+                        )}
+                        {item.permissions.delete && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/30 text-[10px] font-medium text-red-600 dark:text-red-300">
+                            Delete
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        {item.lastUsedAt
+                          ? `最近使用：${new Date(item.lastUsedAt).toLocaleString()}`
+                          : '尚未使用'}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteApiKey(item.id)}
+                      disabled={busy}
+                      className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded disabled:opacity-50"
+                      title="删除"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-3">
+                <div>
+                  <label className={labelClass}>名称</label>
+                  <input
+                    type="text"
+                    value={apiKeyName}
+                    onChange={(e) => setApiKeyName(e.target.value)}
+                    className={inputClass}
+                    placeholder="例如：Chrome 扩展"
+                    maxLength={80}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>权限（默认 Read + Write）</label>
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={apiKeyPermissions.read}
+                        onChange={(e) =>
+                          setApiKeyPermissions((prev) => ({ ...prev, read: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>Read · 读取分类、链接与配置</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={apiKeyPermissions.write}
+                        onChange={(e) =>
+                          setApiKeyPermissions((prev) => ({ ...prev, write: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>Write · 添加链接、保存配置</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={apiKeyPermissions.delete}
+                        onChange={(e) =>
+                          setApiKeyPermissions((prev) => ({ ...prev, delete: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>Delete · 删除链接</span>
+                    </label>
+                  </div>
+                </div>
+                <button
+                  onClick={handleCreateApiKey}
+                  disabled={
+                    busy ||
+                    !apiKeyName.trim() ||
+                    (!apiKeyPermissions.read && !apiKeyPermissions.write && !apiKeyPermissions.delete)
+                  }
+                  className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium transition-colors flex items-center justify-center gap-2"
+                >
+                  {busy ? <Loader2 className="animate-spin w-4 h-4" /> : <Plus size={16} />}
+                  创建 API Key
+                </button>
+                <p className="text-xs text-slate-400">
+                  浏览器扩展仍通过 x-auth-password 发送 Key；默认 Read + Write 可读取分类并保存链接，Delete 需显式开启。
                 </p>
               </div>
             </>

@@ -150,6 +150,24 @@ export function publicUser(row) {
   };
 }
 
+export function mapApiKeyRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    prefix: row.key_prefix || '',
+    permissions: {
+      read: Boolean(row.can_read),
+      write: Boolean(row.can_write),
+      delete: Boolean(row.can_delete),
+    },
+    createdBy: row.created_by || undefined,
+    createdAt: toMs(row.created_at),
+    lastUsedAt: toMs(row.last_used_at),
+    updatedAt: toMs(row.updated_at),
+  };
+}
+
 export async function getSettingsMap(db) {
   const rows = unwrap(await db.from('settings').select('key,value,updated_at'));
   const map = {};

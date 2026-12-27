@@ -5,6 +5,7 @@ import { CATALOG_QUERY_KEY, useCatalogQuery } from '../hooks/useCatalogQuery';
 import * as linksApi from '../api/links';
 import { replaceNavigation } from '../api/catalog';
 import { ApiError } from '../api/client';
+import { compareLinkOrder, comparePinnedLinks } from '../utils/linkSort';
 
 type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -145,27 +146,13 @@ export function LinksProvider({ children }: { children: React.ReactNode }) {
   );
 
   const pinnedLinks = useMemo(
-    () =>
-      links
-        .filter((link) => link.pinned)
-        .sort(
-          (a, b) =>
-            (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) ||
-            (a.weight ?? 0) - (b.weight ?? 0) ||
-            (a.order ?? 0) - (b.order ?? 0),
-        ),
+    () => links.filter((link) => link.pinned).sort(comparePinnedLinks),
     [links],
   );
 
   const getLinksByCategory = useCallback(
     (categoryId: string) =>
-      links
-        .filter((link) => link.categoryId === categoryId)
-        .sort(
-          (a, b) =>
-            (a.weight ?? 0) - (b.weight ?? 0) ||
-            (a.order ?? 0) - (b.order ?? 0),
-        ),
+      links.filter((link) => link.categoryId === categoryId).sort(compareLinkOrder),
     [links],
   );
 

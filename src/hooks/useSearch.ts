@@ -6,6 +6,7 @@ import { useConfigContext } from '../contexts/ConfigContext';
 import { useCategoriesContext } from '../contexts/CategoriesContext';
 import { SEARCH_ENGINES } from '../constants';
 import { buildSearchUrl, getCustomSearchEngines } from '../utils/searchEngines';
+import { compareLinkOrder, comparePinnedLinks } from '../utils/linkSort';
 
 export function useSearch() {
   const { links = [] } = useLinksContext();
@@ -101,7 +102,7 @@ export function useSearch() {
         
         // 2. 如果都是置顶，按置顶顺序排序
         if (a.pinned && b.pinned) {
-          return (a.pinnedOrder || 0) - (b.pinnedOrder || 0);
+          return comparePinnedLinks(a, b);
         }
 
         // 3. 非置顶链接，按所属分类的权重排序（小的排前面）
@@ -109,8 +110,8 @@ export function useSearch() {
         const wb = categoryWeightMap.get(b.categoryId) || 0;
         if (wa !== wb) return wa - wb;
 
-        // 4. 同分类权重下，按链接自身的顺序排序
-        return (a.order || 0) - (b.order || 0);
+        // 4. 同分类权重下，按链接权重与添加时间排序
+        return compareLinkOrder(a, b);
       });
   }, [links, categories, searchQuery, isInternal]);
 

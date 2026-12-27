@@ -14,7 +14,7 @@
 - **链接管理**：添加、编辑、删除、拖拽排序、批量编辑、批量删除、右键菜单
 - **分类管理**：多级分类、分类图标、分类访问密码、分类排序
 - **图标来源**：支持 EdgeOne Makers Blob、自动获取、Favicon Extractor、DuckDuckGo、IconHorse、Favicon.im、Yandex、Google Favicon V2、Bitwarden、自定义图片 URL、自定义 API
-- **手动图标缓存**：在设置面板手动将外部图标缓存到 EdgeOne Blob，默认优先使用链接卡片自身的图标设置，可勾选全局来源覆盖；不会自动缓存
+- **图标缓存**：自动获取 URL 图标时写入 EdgeOne Blob；设置面板仍可手动缓存已有链接的外部图标，默认优先使用链接卡片自身的图标设置，可勾选全局来源覆盖
 - **图标连通性检测**：在设置面板手动检测各图标来源的连通性与延迟
 - **死链检测**：区分正常、已失效、被拦截、不可达四种状态；支持连续失效达到阈值后自动隐藏，也支持右键手动隐藏 / 取消隐藏
 - **隐藏链接**：访客前台不展示隐藏链接，登录用户可见并带“已隐藏”标记，便于管理
@@ -23,7 +23,7 @@
 - **存储清理**：查看 EdgeOne 存储用量，一键清理未引用 Blob、失效缓存、过期会话与登录记录
 - **AI 辅助**：API 配置与 Key 保存在 EdgeOne 后台，由已登录用户的浏览器直连 Claude / OpenAI / Gemini / Grok / DeepSeek / OpenAI 兼容端点，自动填写描述、建议分类，支持连接测试与模型列表
 - **小组件**：Mastodon / Memos 滚动 Ticker、实时天气
-- **浏览器扩展**：Chrome / Firefox 扩展通过令牌调用接口添加链接
+- **浏览器扩展**：Chrome / Firefox 扩展通过 API Key 调用接口添加链接
 
 ## 🧩 浏览器插件
 
@@ -32,7 +32,7 @@
 
 [![](screenshots/ChromeStore.png)](https://chromewebstore.google.com/detail/nepjakfedadjkpjpideoaobngonilmoi) [![](screenshots/FirefoxAddon.png)](https://addons.mozilla.org/zh-CN/firefox/addon/favorite-assistant/)
 
-插件通过 `POST /api/link` 或 `/api/storage` 添加链接，使用 `EXTENSION_TOKEN` 作为 `x-auth-password` 校验。`/api/storage` 同时兼容 Chrome 与 Firefox 扩展的分类读取、链接读取和保存请求。
+插件通过 `POST /api/link` 或 `/api/storage` 添加链接，使用在「设置 → 账号与安全 → API Key」中创建的 API Key，并放入扩展的“访问密码”栏，通过 `x-auth-password` 请求头校验。API Key 支持 Read / Write / Delete 权限，默认 Read + Write；`/api/storage` 同时兼容 Chrome 与 Firefox 扩展的分类读取、链接读取和保存请求。
 
 ## 🏗️ 技术架构
 
@@ -125,6 +125,7 @@
 - `0001_init.sql`：初始化表、索引、RLS、目录版本触发器与服务端 RPC
 - `0002_user_avatar.sql`：账号头像字段
 - `0003_link_hidden_health_count.sql`：链接隐藏字段、连续死链计数与相关 RPC 更新
+- `0004_api_keys.sql`：扩展 API Key 表、权限字段与 RLS
 
 迁移失败时，先查看部署日志中的 SQL 错误；修复后重新部署即可，迁移脚本可重复执行。
 
@@ -138,7 +139,7 @@
 说明：
 
 - 图标 Blob 通过 `/api/favicon?key=` 代理读取，不直接暴露 Blob 对象地址。
-- 图标缓存只在设置面板手动点击按钮时执行，不会在访客访问、保存设置或定时任务中自动写入。
+- 在添加 / 编辑链接时自动获取 URL 图标会写入 Blob；设置面板仍可手动缓存已有链接的外部图标。访客访问、保存设置或定时任务不会自动写入 Blob。
 - 备份文件写入 `backups/<version>.json`，并维护 `backups/index.json` 版本索引。
 
 ### 4. 配置环境变量
@@ -150,13 +151,12 @@
 | `DEV_ADMIN_TOKEN` | 首次创建管理员使用的初始化令牌，建议至少 32 字节随机字符串；初始化完成后可保留或移除 | 首次初始化必填 |
 | `COOKIE_SECRET` | 会话签名与密钥派生根密钥，至少 32 字节 | 是 |
 | `APP_ORIGIN` | 正式访问域名，例如 `https://nav.example.com`，不要带末尾斜杠 | 生产必填 |
-| `EXTENSION_TOKEN` | 浏览器扩展调用 `/api/link`、`/api/storage` 的令牌 | 使用扩展时必填 |
 | `AI_API_KEY` | AI API Key 服务端兜底（设置面板未填写时使用）；浏览器直连时仅下发给已登录用户浏览器 | 按需 |
 | `WEBDAV_PASSWORD` | WebDAV 云同步服务端密码 | 使用 WebDAV 时必填 |
 | `CRON_SECRET` | 外部调用 `/api/cron/dead-link-check` 时的校验密钥；EdgeOne 定时任务本身不需要 | 按需 |
 | `BLOB_BACKUP_STORE` | 默认备份存储名称，未设置时使用 `favorite-backups` | 按需 |
 
-`MY_PG_URL`、`MY_PG_PUBLISHABLE_KEY`、`MY_PG_SECRET_KEY` 由 PostgreSQL 绑定自动注入，不需要手动填写。
+`MY_PG_URL`、`MY_PG_PUBLISHABLE_KEY`、`MY_PG_SECRET_KEY` 由 PostgreSQL 绑定自动注入，不需要手动填写。浏览器扩展使用的 API Key 不再通过环境变量配置，而是在站点「设置 → 账号与安全 → API Key」中创建和管理。
 
 生成随机密钥示例：
 
@@ -237,7 +237,7 @@ pnpm seed -- --dry-run --sample
 - [ ] 在设置面板手动执行一次图标缓存，确认链接卡片图标更新
 - [ ] 开启死链检测并执行一次检测，确认状态标记正常
 - [ ] 在「设置 → 数据备份」上传一次 EdgeOne 备份，确认版本列表可见
-- [ ] 如使用浏览器扩展，确认 `EXTENSION_TOKEN` 已配置且扩展可添加链接
+- [ ] 如使用浏览器扩展，在「设置 → 账号与安全 → API Key」创建默认 Read + Write 的 Key，填入扩展“访问密码”栏并确认可添加链接
 - [ ] 如使用 Passkey，确认 `APP_ORIGIN` 与正式域名一致并能成功注册
 - [ ] 如使用 WebDAV / AI，确认对应环境变量或设置面板配置可用
 
@@ -261,7 +261,6 @@ makers link -n favorite
 makers env set DEV_ADMIN_TOKEN "<random-token>" -e production
 makers env set COOKIE_SECRET "<random-secret>" -e production
 makers env set APP_ORIGIN "https://nav.example.com" -e production
-makers env set EXTENSION_TOKEN "<random-token>" -e production
 
 # 构建并部署
 makers build
@@ -292,7 +291,6 @@ pnpm dev
 
 ```bash
 DEV_ADMIN_TOKEN=
-EXTENSION_TOKEN=
 AI_API_KEY=
 COOKIE_SECRET=
 WEBDAV_PASSWORD=
@@ -320,13 +318,13 @@ makers dev -n <project-name>
 设置面板「图标来源与缓存」提供以下能力：
 
 - **图标来源顺序**：EdgeOne Makers Blob 第一项，自动获取第二项；新部署默认仍为自动获取。
-- **自动获取**：优先读取站点 HTML 图标与 `/favicon.ico`，失败时使用 Google / Favicon Extractor 兜底。
+- **自动获取**：优先读取站点 HTML 图标与 `/favicon.ico`，失败时使用 Google / Favicon Extractor 兜底；获取结果会写入 EdgeOne Blob，并保存为 `/api/favicon?key=` 地址。选择“上传到 Makers Blob”但未上传图标时，也会自动获取 URL 图标并写入 Blob。
 - **外部来源**：Favicon Extractor、DuckDuckGo、IconHorse、Favicon.im、Yandex、Google Favicon V2、Bitwarden。
 - **自定义来源**：自定义图片 URL 模板（支持 `{domain}`、`{url}`）与自定义 API（支持 `URL` 或 `DOMAIN` 参数）。
 - **全局覆盖**：默认关闭。关闭时，手动缓存优先使用每个链接卡片自身的 `iconType`、`iconConfig` 与自定义图标；勾选“使用全局图标来源覆盖链接卡片设置”后，统一使用上方全局来源。
 - **手动缓存**：仅当图标来源为 EdgeOne Blob 时显示“缓存外部图标到 EdgeOne Blob”按钮。点击后按链接卡片设置抓取图标并写入 Blob，更新链接图标地址；已是 Blob 图标、静态 `/icons/*` 图标或空上传图标会跳过。
 - **连通性检测**：点击“检测图标来源连通性”会逐项测试 EdgeOne Blob 与各外部来源，并显示延迟或失败原因。
-- **不会自动缓存**：访问首页、保存设置、定时任务都不会自动写入 Blob；`/api/favicon?domain=` 只读取已有缓存或直接抓取返回，不写入 Blob。
+- **自动缓存范围**：添加链接时自动获取图标会写入 Blob；编辑链接时点击“获取图标”，或开启自动获取后保存时补全空图标，也会写入 Blob；访问首页、保存设置、定时任务不会自动写入 Blob；`/api/favicon?domain=` 仍只读取已有缓存或直接抓取返回，不写入 Blob。
 
 ### 死链检测与隐藏
 
@@ -368,6 +366,7 @@ makers dev -n <project-name>
 - 支持 TOTP 两步验证与一次性恢复码。
 - 支持 Passkey（WebAuthn）多设备登录与删除。
 - 支持账号头像上传、密码修改。
+- 管理员可在「账号与安全 → API Key」创建扩展 API Key，支持 Read / Write / Delete 权限，默认 Read + Write；Key 仅显示一次，数据库只保存哈希。
 - 密码使用 scrypt 加盐哈希；会话只保存 Token 哈希；TOTP 密钥使用 AES-256-GCM 加密存储。
 - 写操作校验 Origin；生产环境必须正确配置 `APP_ORIGIN`。
 - AI API Key 保存在服务端设置中，但会通过需登录的 `/api/ai/credentials` 下发给已登录用户浏览器用于直连；仅适合可信管理员 / 编辑使用。
@@ -399,6 +398,7 @@ makers dev -n <project-name>
 | `/api/links/:id/health-check` | POST | 单条死链检测 |
 | `/api/links/:id/cache-icon` | POST | 单条手动缓存图标到 Blob |
 | `/api/icons/cache` | POST | 批量手动缓存图标到 Blob |
+| `/api/icons/fetch` | POST | 自动获取 URL 图标并写入 Blob（需登录） |
 | `/api/icons/test-sources` | POST | 手动检测图标来源连通性 |
 | `/api/icons/storage` | GET | 读取 EdgeOne 存储用量 |
 | `/api/storage/cleanup` | POST | 清理全局存储（管理员） |
@@ -410,13 +410,16 @@ makers dev -n <project-name>
 | `/api/ai` | POST | 旧版服务端 AI 代理（兼容保留） |
 | `/api/webdav` | POST | WebDAV 连接检查、上传、下载 |
 | `/api/cron/dead-link-check` | POST | 死链检测定时任务 |
-| `/api/link` | POST | 浏览器扩展添加链接（`EXTENSION_TOKEN`） |
-| `/api/storage` | GET / POST | 浏览器扩展读取 / 保存分类与链接（`EXTENSION_TOKEN`） |
+| `/api/api-keys` | GET / POST | 管理员列出 / 创建扩展 API Key（默认 Read + Write） |
+| `/api/api-keys/:id` | DELETE | 管理员删除扩展 API Key |
+| `/api/link` | POST | 浏览器扩展添加链接（API Key，需 Write） |
+| `/api/link/:id` | DELETE | 浏览器扩展删除链接（API Key，需 Delete） |
+| `/api/storage` | GET / POST | 浏览器扩展读取 / 保存分类与链接（API Key，GET 需 Read，POST 需 Write） |
 
 ## 📦 数据与存储
 
-- **PostgreSQL**：链接、分类、配置、账号、会话、挑战、限流、健康状态、目录版本。
-- **Blob `favicons`**：用户上传图标、手动缓存图标；统一使用强一致读取。
+- **PostgreSQL**：链接、分类、配置、账号、会话、挑战、限流、健康状态、目录版本、扩展 API Key 哈希。
+- **Blob `favicons`**：用户上传图标、自动获取图标、手动缓存图标；统一使用强一致读取。
 - **Blob `favorite-backups`（默认）**：版本化备份文件与索引；可在设置中修改名称。
 - **静态图标**：535 个历史图标位于 `public/icons/`，走 CDN 长缓存。
 - **备份格式**：`backups/<version>.json` 保存完整备份载荷，`backups/index.json` 保存版本元数据列表。
@@ -434,7 +437,8 @@ makers dev -n <project-name>
 ├── db/migrations/             # 幂等 DDL 与 SQL 函数
 │   ├── 0001_init.sql
 │   ├── 0002_user_avatar.sql
-│   └── 0003_link_hidden_health_count.sql
+│   ├── 0003_link_hidden_health_count.sql
+│   └── 0004_api_keys.sql
 ├── scripts/seed.mjs           # 种子 / 备份导入脚本
 ├── components/                # 通用 UI 组件
 ├── services/                  # AI、书签解析、导出、WebDAV、Blob 备份
@@ -453,7 +457,7 @@ makers dev -n <project-name>
 ## ❓ 常见问题
 
 **部署后接口返回 503，提示环境变量未配置？**
-检查 `COOKIE_SECRET`、`APP_ORIGIN`、`DEV_ADMIN_TOKEN`、`EXTENSION_TOKEN` 等变量是否在「生产」环境配置，并在修改后重新部署。`MY_PG_URL` / `MY_PG_SECRET_KEY` 需要先完成 PostgreSQL 绑定并重新部署。
+检查 `COOKIE_SECRET`、`APP_ORIGIN`、`DEV_ADMIN_TOKEN` 等变量是否在「生产」环境配置，并在修改后重新部署。`MY_PG_URL` / `MY_PG_SECRET_KEY` 需要先完成 PostgreSQL 绑定并重新部署。
 
 **Passkey 无法注册或登录？**
 确认 `APP_ORIGIN` 与浏览器实际访问地址完全一致（协议、域名、端口），生产环境使用 HTTPS；域名变更后需要重新注册 Passkey。
@@ -462,7 +466,7 @@ makers dev -n <project-name>
 确认 Blob 存储 `favicons` 已创建并可用；在设置面板点击“检测图标来源连通性”检查来源；手动缓存只处理非静态、非已有 Blob、非空上传的链接。
 
 **为什么保存设置后没有自动缓存图标？**
-图标缓存是手动操作，只在设置面板点击“缓存外部图标到 EdgeOne Blob”时执行；保存设置、访问首页和定时任务都不会自动缓存。
+保存设置不会触发图标缓存；自动获取图标只在添加 / 编辑链接时写入 Blob。已有链接可在设置面板点击“缓存外部图标到 EdgeOne Blob”手动缓存；访问首页和定时任务不会自动缓存。
 
 **为什么死链检测没有自动隐藏链接？**
 自动隐藏只统计连续 `dead`（404 / 410）次数；`blocked`、`unreachable` 不计入。确认“连续死链多少次后自动隐藏”大于 0，并已开启死链检测。
@@ -477,7 +481,7 @@ makers dev -n <project-name>
 在本地 `.env.local` 中配置数据库连接变量，或通过 `makers env pull -f .env.local` 拉取后再执行 `pnpm seed`。
 
 **浏览器扩展调用失败？**
-确认已配置 `EXTENSION_TOKEN`，扩展请求使用 `x-auth-password` 传入同一令牌，并重新部署使变量生效。
+在「设置 → 账号与安全 → API Key」创建 Key（扩展需要 Read + Write），并填入扩展的“访问密码”栏；扩展仍通过 `x-auth-password` 发送 Key。旧版 `EXTENSION_TOKEN` 已移除，不再兼容。
 
 **AI 功能提示未配置密钥？**
 在设置面板填写 API Key，或在生产环境配置 `AI_API_KEY` 后重新部署。

@@ -111,7 +111,7 @@
 `.env.example` 仅声明变量名和说明，不包含真实值。生产环境应校验关键变量，缺失时 fail-closed 并返回明确中文错误。
 
 - `DEV_ADMIN_TOKEN`：仅首次无账号时创建首个管理员，写操作使用完后返回 409；建议强制长度 ≥ 32 字节；与请求令牌比较使用 `timingSafeEqual`。
-- `EXTENSION_TOKEN`：外部扩展 `x-auth-password` 校验；常量时间比较，不用于账号 Cookie 会话。
+- API Key：管理员在「设置 → 账号与安全 → API Key」创建，数据库仅保存 SHA-256 哈希与前缀；支持 Read / Write / Delete 权限，默认 Read + Write，Delete 默认关闭；扩展通过 `x-auth-password` 发送 Key，不用于账号 Cookie 会话。
 - `AI_API_KEY`：服务端 AI 代理密钥；不返回前端、不写入数据库、不记录日志。
 - `COOKIE_SECRET`：至少 32 字节随机密钥；使用 HKDF-SHA256 按用途派生独立密钥：`auth-sign`（jose 签名）、`auth-encrypt`（JWE/短期令牌）、`totp-encrypt`（AES-256-GCM）、`recovery-pepper`；禁止直接拿同一原始值混用。
 - `WEBDAV_PASSWORD`：WebDAV 服务端密码；不返回前端、不持久化明文。
@@ -141,7 +141,7 @@
   ├─ 内容 /api/links/*、/api/categories/*、/api/config、/api/navigation/*
   ├─ 图标 /api/upload/url（可选直传）、/api/upload（主/兜底）、/api/favicon、/api/icons/cache
   ├─ 功能 /api/ai（openai SDK）、/api/webdav（webdav SDK）、/api/health/*（p-limit）
-  └─ 扩展 /api/link、/api/storage（EXTENSION_TOKEN）
+  └─ 扩展 /api/link、/api/storage（API Key）
 
 Cloud Functions（Node.js 20，默认广州）
   ├─ api/catalog.js          热路径：公共目录（Hono onRequest 包装；可读 PG 或强一致 Blob 快照兜底）
@@ -413,9 +413,9 @@ Makers 存储
 
 - 所有路由基于 `hono`，每个函数入口显式包装 `onRequest = (context) => app.fetch(context.request, context.env, context)`。
 - `hono` 中间件：`secureHeaders()`（仅 API 路由，不能误加 CSP 到 SPA HTML；`/api/favicon` 在 SVG 响应时显式覆盖 `Content-Security-Policy` 为 `default-src 'none'; style-src 'unsafe-inline'`）、`bodyLimit()`（≤6MB）、`etag()`、`hono/cookie`、按需 `cors()`。
-- **CSRF 范围明确且 fail-closed**：所有第一方非 GET `/api/*` 写操作（包括 `setup`、`login`、`login/totp`、`webauthn/login/options|verify`、`logout`、账号/配置/链接/分类/上传/健康操作）都必须校验同源 Origin；只有明确使用 `EXTENSION_TOKEN` 且不依赖 Cookie 的 `/api/link`、`/api/storage` 跳过 Cookie CSRF 检查。不能只依赖 Hono `csrf()` 的默认行为：业务中间件需要求非安全方法存在可信 `Origin`（或可信的同源 `Sec-Fetch-Site`），与 `APP_ORIGIN` 完整比较协议/主机/端口；无 Origin、跨域、`null`、不匹配一律 403（开发环境只允许配置的 localhost Origin），防止登录 CSRF、Passkey 流程 CSRF 和状态修改 CSRF。扩展接口仍按路由级 `cors()` 放行，OPTIONS 预检不经过 CSRF 拒绝。
+- **CSRF 范围明确且 fail-closed**：所有第一方非 GET `/api/*` 写操作（包括 `setup`、`login`、`login/totp`、`webauthn/login/options|verify`、`logout`、账号/配置/链接/分类/上传/健康操作）都必须校验同源 Origin；只有明确使用 API Key 且不依赖 Cookie 的 `/api/link`、`/api/storage` 跳过 Cookie CSRF 检查。不能只依赖 Hono `csrf()` 的默认行为：业务中间件需要求非安全方法存在可信 `Origin`（或可信的同源 `Sec-Fetch-Site`），与 `APP_ORIGIN` 完整比较协议/主机/端口；无 Origin、跨域、`null`、不匹配一律 403（开发环境只允许配置的 localhost Origin），防止登录 CSRF、Passkey 流程 CSRF 和状态修改 CSRF。扩展接口仍按路由级 `cors()` 放行，OPTIONS 预检不经过 CSRF 拒绝。
 - 错误统一 `{ error: string, code?: string }`；`HTTPException` 与 `onError` 映射；不泄露堆栈、SQL、密钥。
-- **CORS**：同源 SPA 使用 HttpOnly Cookie，不配置静态 `edgeone.json /api/* CORS`；仅 `/api/link`、`/api/storage` 扩展接口在 Hono 路由级启用 `cors()`，使用 `EXTENSION_TOKEN`，不使用 Cookie。
+- **CORS**：同源 SPA 使用 HttpOnly Cookie，不配置静态 `edgeone.json /api/* CORS`；仅 `/api/link`、`/api/storage` 扩展接口在 Hono 路由级启用 `cors()`，使用 API Key，不使用 Cookie。
 - **公共读与认证分离**：
   - `GET /api/catalog` 只在 `api/catalog.js`：返回 `{ links, categories, settings, meta }`；`meta`: `{ version, updatedAt, setupRequired }`。
   - 响应头：`Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300`、基于数据库 `public.catalog_state.version` + `setupRequired` 生成的弱 `ETag`（由触发器在 links/categories/settings 增删改及 users 增删后原子递增，删除行、健康结果变化和初始化完成均会改变 ETag）；**304 快路径**：处理请求时先做 O(1) 查询读取 `catalog_state` 与 `users` 是否为空，若 `If-None-Match` 命中直接返回 304，跳过读取 540 行 `links`；不返回 `Set-Cookie`，不返回认证信息或密钥。
@@ -426,7 +426,7 @@ Makers 存储
   - `favorite_session` 与 `favorite_has_session` 两个 Cookie 必须设置完全一致的 `Max-Age` / `Expires` 与 `Path=/`；401/登出响应统一清除双 Cookie；前端 JS 清理同 Path 的 `favorite_has_session` 兜底。
   - **强制改密后端拦截**：当当前会话 `user.must_change_password === true` 时，鉴权中间件除 `GET /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/logout` 外，对 TOTP setup/enable/disable、Passkey 注册/删除、账号管理、内容写入、配置、上传、AI、WebDAV、健康检测等所有受保护接口统一返回 `403 { code: 'PASSWORD_CHANGE_REQUIRED' }`。
   - **即时失效校验**：会话鉴权查询嵌套读取 `users(is_active, role, must_change_password)`，确保被禁用账号即时返回 401/403；账号状态、角色、凭证变更必须通过事务 RPC 同步撤销会话。
-- **敏感数据永不返回**：`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、`EXTENSION_TOKEN`、`MY_PG_SECRET_KEY`、分类密码哈希、TOTP 密钥、恢复码哈希、会话哈希、Passkey 公钥、`seed_meta`、`catalog_state` 内部结构。
+- **敏感数据永不返回**：`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、API Key 明文与哈希、`MY_PG_SECRET_KEY`、分类密码哈希、TOTP 密钥、恢复码哈希、会话哈希、Passkey 公钥、`seed_meta`、`catalog_state` 内部结构。
 - 分类锁边界：分类锁为 UI 级锁定，`/api/catalog` 仍返回全量链接以支持公共缓存；如未来需要真正按用户隐藏私密分类，需拆私有接口，不在本次范围内。
 
 ### 6.2 账号与认证接口（`api/auth/[[default]].js`）
@@ -546,14 +546,15 @@ Makers 存储
 
 #### 扩展接口
 
-- `POST /api/link`：校验 `x-auth-password === EXTENSION_TOKEN`（常量时间）；复用链接校验与 PG 写入。
-- `/api/storage`：校验 `EXTENSION_TOKEN`，底层读写 PostgreSQL 规范配置，不实现旧 KV，不返回密钥；兼容 Chrome / Firefox 扩展：`getConfig=true&readOnly=true` 返回包含 `categories` 的公开配置，`getConfig=links&category=<id>` 返回该分类链接数组，`saveConfig: 'links'` 按分类增量写入新链接。
+- `POST /api/link`：校验 API Key 的 Write 权限；复用链接校验与 PG 写入。
+- `DELETE /api/link/:id`：校验 API Key 的 Delete 权限；删除链接并清理未引用 Blob。
+- `/api/storage`：GET 校验 Read 权限、POST 校验 Write 权限，底层读写 PostgreSQL 规范配置，不实现旧 KV，不返回密钥；兼容 Chrome / Firefox 扩展：`getConfig=true&readOnly=true` 返回包含 `categories` 的公开配置，`getConfig=links&category=<id>` 返回该分类链接数组，`saveConfig: 'links'` 按分类增量写入新链接。
 - 扩展接口不依赖 Cookie，路由级 CORS 允许扩展来源与 `x-auth-password` 头。
 
 ### 6.6 错误与状态约定
 
 - 401：未登录、会话过期/撤销、待认证令牌失效；响应错误码驱动前端清理认证态与双 Cookie。
-- 403：权限不足、功能关闭、扩展令牌无效、CSRF Origin 校验失败。
+- 403：权限不足、功能关闭、API Key 缺少所需权限、CSRF Origin 校验失败。
 - 404：链接/分类/账号/Blob key 不存在。
 - 409：唯一约束冲突、初始化已完成、重复账号、违反最后一个管理员保护。
 - 429：登录/TOTP/分类密码限流、数据库存储满（`DATABASE_STORAGE_FULL`）、平台限流。
@@ -810,7 +811,7 @@ Makers 存储
 ### 11.1 静态检查
 
 - `pnpm install`、`pnpm type-check`、`pnpm build` 通过。
-- 构建产物不含 `MY_PG_SECRET_KEY`、`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、`EXTENSION_TOKEN`。
+- 构建产物不含 `MY_PG_SECRET_KEY`、`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、API Key 明文。
 - 源码无 Cloudflare Access、`@vercel/kv`、`@google/genai` 残留。
 - 现有部署配置与 Git 配置未变更。
 - Hono 云函数入口在真实 Makers 构建中被识别，无未导出 `onRequest` 路由丢失。
@@ -829,7 +830,7 @@ Makers 存储
 - `/api/catalog` 返回规范化公共数据、`meta.setupRequired`、基于 `catalog_state.version` 的 ETag/304（删除链接/分类、健康状态变化及完成初始化后 ETag 必须变化）、无 `Set-Cookie` 与密钥；实测 CDN 命中与 gzip/brotli 情况并记录结论。
 - 首次初始化管理员成功、第二次 409；无标记但 `setupRequired=true` 时前端仍进入初始化；`/api/auth/me` 返回 `authenticated:false` 时覆盖缓存的 setupRequired，初始化成功后刷新不闪回初始化页。
 - `/api/auth/me` 无会话/失效会话始终返回 200 并清双 Cookie；受保护接口失效会话返回 401；公开页不会弹出登录框。
-- 所有第一方非 GET 接口在无 Origin、跨域 Origin、`null` 或不匹配 Origin 时返回 403（包括 login/setup/webauthn/logout）；扩展路由带 `chrome-extension://` 或 `moz-extension://` Origin 且只有 EXTENSION_TOKEN 时不被 Cookie CSRF 误拦。
+- 所有第一方非 GET 接口在无 Origin、跨域 Origin、`null` 或不匹配 Origin 时返回 403（包括 login/setup/webauthn/logout）；扩展路由带 `chrome-extension://` 或 `moz-extension://` Origin 且使用 API Key 时不被 Cookie CSRF 误拦。
 - 密码、TOTP 2FA（防重放 + 失败达阈值清除 `login_pending` Cookie）、恢复码（一次性）、Passkey（含 counter=0 同步凭据）注册/登录/删除、退出全部通过；TOTP setup、Passkey 注册/删除缺少当前密码重验证时被拒绝。
 - TOTP 待认证 HttpOnly Cookie、待验证过期、`totp_setup` JWE `sub`/`purpose` 校验与清理、401 双 Cookie 清除（且双 Cookie `Max-Age` 一致）行为正确。
 - 最后一个管理员不能被删除/禁用/降级；禁用/降级/重置因子/重设密码通过事务 RPC 立即撤销目标会话；临时密码响应 `no-store`；`must_change` 状态下其他受保护接口返回 `403 PASSWORD_CHANGE_REQUIRED`，前端强制改密界面可完成并恢复；`must_change` 状态禁止 TOTP/Passkey 设置。
@@ -840,7 +841,7 @@ Makers 存储
 - 大陆友好 Favicon 抓取不依赖 Google 即可获取国内站图标。
 - AI 测试兼容国内 OpenAI 兼容端点且不泄密；旧 google/claude 配置被迁移为 custom 并提示。
 - 死链检测关闭时隐藏/拒绝；开启时四态分类准确；批量任务在 `maxDuration` 内完成。
-- 扩展接口 `EXTENSION_TOKEN` 常量时间校验且不依赖 Cookie；接口字段与真实扩展请求一致。
+- 扩展接口 API Key 哈希校验、Read/Write/Delete 权限隔离且不依赖 Cookie；接口字段与真实扩展请求一致。
 
 ### 11.4 界面与交互
 

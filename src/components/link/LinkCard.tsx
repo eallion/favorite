@@ -22,6 +22,28 @@ const HEALTH_BADGES: Record<string, { label: string; className: string }> = {
   unreachable: { label: '不可达', className: 'bg-slate-400' },
 };
 
+const AUTO_FALLBACK_ICON_TYPES = new Set([
+  'google',
+  'faviconextractor',
+  'upload-edgeone',
+  'upload',
+  'upload-cloudflare',
+]);
+
+function getLinkIconSrc(link: LinkItem): string {
+  if (link.icon) return link.icon;
+  if (link.iconType === 'upload-edgeone' && link.edgeoneBlobUrl) return link.edgeoneBlobUrl;
+  if (link.iconType === 'customurl' && link.customIconUrl) return link.customIconUrl;
+  if (link.iconType && !AUTO_FALLBACK_ICON_TYPES.has(link.iconType)) return '';
+  if (!link.url) return '';
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(link.url) ? link.url : `https://${link.url}`);
+    return `/api/favicon?domain=${encodeURIComponent(parsed.hostname)}`;
+  } catch {
+    return '';
+  }
+}
+
 export function LinkCard({
   link, viewMode, isBatchEditMode, isSelected,
   onToggleSelection, onContextMenu,
@@ -52,7 +74,8 @@ export function LinkCard({
 
   const isDetailedView = viewMode === 'detailed';
   const isAppView = viewMode === 'app';
-  const iconSrc = link.icon && !imgError ? link.icon : null;
+  const fallbackIcon = getLinkIconSrc(link);
+  const iconSrc = fallbackIcon && !imgError ? fallbackIcon : null;
 
   // 观察可见性，离屏卡片延迟执行颜色提取
   useEffect(() => {
@@ -78,7 +101,7 @@ export function LinkCard({
   useEffect(() => {
     setImgError(false);
     setColor(null);
-  }, [link.icon]);
+  }, [link.icon, link.url, link.iconType, link.edgeoneBlobUrl, link.customIconUrl]);
 
   // 没有图标时用标题生成颜色；有图标时复用已加载的 <img> 取色，避免二次请求
   useEffect(() => {

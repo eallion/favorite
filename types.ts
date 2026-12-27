@@ -134,6 +134,23 @@ export interface TOTPStatus {
   enabled: boolean;
 }
 
+export interface ApiKeyPermissions {
+  read: boolean;
+  write: boolean;
+  delete: boolean;
+}
+
+export interface ApiKeySummary {
+  id: string;
+  name: string;
+  prefix: string;
+  permissions: ApiKeyPermissions;
+  createdBy?: string;
+  createdAt?: number;
+  lastUsedAt?: number;
+  updatedAt?: number;
+}
+
 // 视图模式类型
 export type ViewMode = 'compact' | 'detailed' | 'app';
 

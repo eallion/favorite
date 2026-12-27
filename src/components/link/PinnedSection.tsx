@@ -3,6 +3,7 @@ import { DndContext, closestCenter, DragEndEvent, SensorDescriptor } from '@dnd-
 import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
 import { Pin } from 'lucide-react';
 import { LinkItem, ViewMode } from '../../../types';
+import { comparePinnedLinks } from '../../utils/linkSort';
 import { LinkCard } from './LinkCard';
 
 interface PinnedSectionProps {
@@ -22,12 +23,7 @@ export function PinnedSection({
   onContextMenu, onDragEnd, sensors,
   isDraggable = false,
 }: PinnedSectionProps) {
-  const sortedLinks = [...(links || [])].sort(
-    (a, b) =>
-      (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) ||
-      (a.weight ?? 0) - (b.weight ?? 0) ||
-      (a.order ?? 0) - (b.order ?? 0),
-  );
+  const sortedLinks = [...(links || [])].sort(comparePinnedLinks);
 
   const gridClass = viewMode === 'detailed'
     ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'

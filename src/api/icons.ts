@@ -21,6 +21,18 @@ export function uploadIconFromUrl(url: string, categoryName?: string) {
   });
 }
 
+export function fetchIconToBlob(payload: {
+  url: string;
+  iconType?: string;
+  iconConfig?: Record<string, unknown>;
+  customIconUrl?: string;
+}) {
+  return apiPost<{ success: boolean; url: string; key: string; mime: string; source?: string }>(
+    '/api/icons/fetch',
+    payload,
+  );
+}
+
 export function requestUploadUrl(filename: string, contentType: string) {
   return apiPost<{ success: boolean; url: string; key: string; expiresAt: number }>('/api/upload/url', {
     filename,

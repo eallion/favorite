@@ -764,6 +764,21 @@ export const accountUpdateSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+export const apiKeyPermissionsSchema = z
+  .object({
+    read: z.boolean(),
+    write: z.boolean(),
+    delete: z.boolean(),
+  })
+  .refine((value) => value.read || value.write || value.delete, {
+    message: '至少选择一项权限',
+  });
+
+export const apiKeyCreateSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  permissions: apiKeyPermissionsSchema.optional(),
+});
+
 export const aiSchema = z.object({
   action: z.enum(['describe', 'suggest-category', 'test', 'models']),
   title: z.string().max(500).optional().default(''),
@@ -828,4 +843,11 @@ export const iconSourceTestSchema = z.object({
 export const uploadUrlSchema = z.object({
   filename: z.string().max(256).optional().default('icon.png'),
   contentType: z.string().max(128).optional().default('image/png'),
+});
+
+export const iconFetchSchema = z.object({
+  url: urlSchema,
+  iconType: z.string().max(64).optional().default('google'),
+  iconConfig: z.record(z.string(), z.unknown()).optional().default({}),
+  customIconUrl: z.string().max(4096).optional().default(''),
 });

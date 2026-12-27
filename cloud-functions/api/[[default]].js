@@ -14,6 +14,7 @@ import {
   getDb,
   getSetting,
   getSettingsMap,
+  mapApiKeyRow,
   mapCategoryRow,
   mapLinkRow,
   rpc,
@@ -22,6 +23,7 @@ import {
 } from './_shared/_db.js';
 import {
   SETTINGS_KEYS,
+  apiKeyCreateSchema,
   buildPublicSettings,
   categoryCreateSchema,
   categoryUpdateSchema,
@@ -29,6 +31,7 @@ import {
   categoryVerifySchema,
   healthBatchSchema,
   iconCacheBatchSchema,
+  iconFetchSchema,
   iconSourceTestSchema,
   linkCreateSchema,
   linkUpdateSchema,
@@ -61,9 +64,15 @@ import {
   cleanupBlobKeyIfUnreferenced,
   cleanupGlobalStorage,
   deleteLinkBlobsIfUnreferenced,
+  fetchAndStoreIcon,
   getBlobStorageStats,
   isBlobKeyReferenced,
 } from './_shared/_icons.js';
+import {
+  DEFAULT_API_KEY_PERMISSIONS,
+  generateApiKey,
+  requireApiKey,
+} from './_shared/_api_keys.js';
 import { applyHealthPolicy, checkLinksHealth, checkSingleLinkHealth } from './_shared/_health.js';
 import { testFaviconSources } from './_shared/_favicon.js';
 import { getAiRuntimeConfig, runAiAction } from './_shared/_ai.js';
@@ -79,7 +88,8 @@ app.use('*', secureHeaders());
 app.use('*', bodyLimit({ maxSize: 6 * 1024 * 1024 }));
 app.use('*', async (c, next) => {
   const path = c.req.path;
-  const isExtension = path === '/api/link' || path === '/api/storage';
+  const isExtension =
+    path === '/api/link' || path.startsWith('/api/link/') || path === '/api/storage';
   const isCron = path.startsWith('/api/cron/') || path.startsWith('/cron/');
   checkOrigin(c, c.env, { allowExtension: isExtension || isCron });
   await next();
@@ -87,11 +97,12 @@ app.use('*', async (c, next) => {
 
 const extensionCors = cors({
   origin: '*',
-  allowMethods: ['GET', 'POST', 'OPTIONS'],
+  allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'x-auth-password', 'Accept'],
   maxAge: 86400,
 });
 app.use('/link', extensionCors);
+app.use('/link/*', extensionCors);
 app.use('/storage', extensionCors);
 
 async function resolveCategoryId(db, categoryId) {
@@ -676,6 +687,14 @@ app.post('/icons/cache', async (c) => {
   return c.json({ results });
 });
 
+app.post('/icons/fetch', async (c) => {
+  const db = getDb(c.env);
+  await requireAuth(c, c.env, db);
+  const body = iconFetchSchema.parse(await readJson(c));
+  const result = await fetchAndStoreIcon(db, body);
+  return c.json({ success: true, ...result });
+});
+
 app.post('/icons/test-sources', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db);
@@ -741,19 +760,51 @@ app.post('/blob-backup', async (c) => {
   return c.json(result);
 });
 
-// ---- External extension endpoints ----
-function requireExtensionToken(c) {
-  const expected = String(c.env.EXTENSION_TOKEN || '');
-  if (!expected) apiError(503, 'EXTENSION_TOKEN_MISSING', '服务端未配置 EXTENSION_TOKEN');
-  const provided = c.req.header('x-auth-password') || '';
-  if (!timingSafeEqualStr(provided, expected)) {
-    apiError(401, 'UNAUTHORIZED', '扩展令牌无效');
-  }
-}
-
-app.post('/link', async (c) => {
-  requireExtensionToken(c);
+// ---- API Keys ----
+app.get('/api-keys', async (c) => {
   const db = getDb(c.env);
+  await requireAuth(c, c.env, db, { admin: true });
+  const rows = unwrap(await db.from('api_keys').select('*').order('created_at', { ascending: false })) || [];
+  return c.json({ keys: rows.map(mapApiKeyRow) });
+});
+
+app.post('/api-keys', async (c) => {
+  const db = getDb(c.env);
+  const ctx = await requireAuth(c, c.env, db, { admin: true });
+  const body = apiKeyCreateSchema.parse(await readJson(c));
+  const permissions = body.permissions || DEFAULT_API_KEY_PERMISSIONS;
+  const generated = generateApiKey();
+  const now = new Date().toISOString();
+  const row = {
+    id: crypto.randomUUID(),
+    name: body.name,
+    key_prefix: generated.prefix,
+    key_hash: generated.hash,
+    can_read: permissions.read,
+    can_write: permissions.write,
+    can_delete: permissions.delete,
+    created_by: ctx.user.id,
+    created_at: now,
+    updated_at: now,
+  };
+  unwrap(await db.from('api_keys').insert(row));
+  return c.json({ key: mapApiKeyRow(row), secret: generated.secret }, 201);
+});
+
+app.delete('/api-keys/:id', async (c) => {
+  const db = getDb(c.env);
+  await requireAuth(c, c.env, db, { admin: true });
+  const id = c.req.param('id');
+  const existing = unwrap(await db.from('api_keys').select('id').eq('id', id).maybeSingle());
+  if (!existing) apiError(404, 'API_KEY_NOT_FOUND', 'API Key 不存在');
+  unwrap(await db.from('api_keys').delete().eq('id', id));
+  return c.json({ success: true });
+});
+
+// ---- External extension endpoints ----
+app.post('/link', async (c) => {
+  const db = getDb(c.env);
+  await requireApiKey(c, db, 'write');
   const data = await readJson(c);
   if (!data?.title || !data?.url) apiError(400, 'MISSING_FIELDS', '缺少 title 或 url');
   const parsed = linkCreateSchema.parse({
@@ -784,6 +835,16 @@ app.post('/link', async (c) => {
   });
 });
 
+app.delete('/link/:id', async (c) => {
+  const db = getDb(c.env);
+  await requireApiKey(c, db, 'delete');
+  const id = c.req.param('id');
+  const existing = await getLinkOr404(db, id);
+  unwrap(await db.from('links').delete().eq('id', id));
+  await deleteLinkBlobsIfUnreferenced(db, [mapLinkRow(existing)]);
+  return c.json({ success: true });
+});
+
 function mapExtensionCategories(rows = []) {
   return rows.map((row) => ({
     ...mapCategoryRow(row),
@@ -792,8 +853,8 @@ function mapExtensionCategories(rows = []) {
 }
 
 app.get('/storage', async (c) => {
-  requireExtensionToken(c);
   const db = getDb(c.env);
+  await requireApiKey(c, db, 'read');
   const key = c.req.query('key');
   const getConfig = c.req.query('getConfig');
   const category = c.req.query('category');
@@ -827,8 +888,8 @@ app.get('/storage', async (c) => {
 });
 
 app.post('/storage', async (c) => {
-  requireExtensionToken(c);
   const db = getDb(c.env);
+  await requireApiKey(c, db, 'write');
   const body = await readJson(c);
   if (body.saveConfig === 'favicon') return c.json({ success: true });
   const section = String(body.saveConfig || '');

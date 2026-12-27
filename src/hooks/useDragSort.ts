@@ -4,6 +4,7 @@ import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { LinkItem } from '../../types';
 import { useLinksContext } from '../contexts/LinksContext';
 import { toast } from '../../components/Toast';
+import { compareLinkOrder, comparePinnedLinks } from '../utils/linkSort';
 
 export function useDragSort() {
   const { links = [], reorderLinks } = useLinksContext();
@@ -20,18 +21,14 @@ export function useDragSort() {
 
       const categoryLinks = links
         .filter((l) => l.categoryId === categoryId)
-        .sort(
-          (a, b) =>
-            (a.weight ?? 0) - (b.weight ?? 0) ||
-            (a.order ?? 0) - (b.order ?? 0),
-        );
+        .sort(compareLinkOrder);
 
       const oldIndex = categoryLinks.findIndex((l) => l.id === active.id);
       const newIndex = categoryLinks.findIndex((l) => l.id === over.id);
       if (oldIndex === -1 || newIndex === -1) return;
 
       const reordered: LinkItem[] = arrayMove(categoryLinks, oldIndex, newIndex);
-      const items = reordered.map((l, i) => ({ id: l.id, order: i, weight: i }));
+      const items = reordered.map((l, i) => ({ id: l.id, order: i, weight: i + 1 }));
       reorderLinks(items).catch((error) => {
         toast.error(error?.message || '排序保存失败');
       });
@@ -46,12 +43,7 @@ export function useDragSort() {
 
       const pinnedLinks = links
         .filter((l) => l.pinned)
-        .sort(
-          (a, b) =>
-            (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) ||
-            (a.weight ?? 0) - (b.weight ?? 0) ||
-            (a.order ?? 0) - (b.order ?? 0),
-        );
+        .sort(comparePinnedLinks);
 
       const oldIndex = pinnedLinks.findIndex((l) => l.id === active.id);
       const newIndex = pinnedLinks.findIndex((l) => l.id === over.id);

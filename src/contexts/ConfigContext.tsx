@@ -15,8 +15,10 @@ import type {
   CatalogData,
 } from '../../types';
 import { DEFAULT_ICON_CONFIG, STORAGE_KEYS } from '../constants';
+import { DEFAULT_AI_BASE_URL, DEFAULT_AI_PROVIDER } from '../constants/ai';
 import { CATALOG_QUERY_KEY, useCatalogQuery } from '../hooks/useCatalogQuery';
 import { saveConfig as apiSaveConfig } from '../api/config';
+import { clearAICredentialsCache } from '../api/ai';
 
 interface ConfigState {
   site: SiteConfig;
@@ -89,8 +91,8 @@ const defaultSite: SiteConfig = {
 };
 
 const defaultAI: AIConfig = {
-  provider: 'deepseek',
-  baseUrl: 'https://api.deepseek.com/v1',
+  provider: DEFAULT_AI_PROVIDER,
+  baseUrl: DEFAULT_AI_BASE_URL,
   model: '',
   hasApiKey: false,
   apiKeySource: 'none',
@@ -394,6 +396,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
       ...overrides,
     };
     const result = await apiSaveConfig(payload);
+    clearAICredentialsCache();
     queryClient.setQueryData<CatalogData>(CATALOG_QUERY_KEY, (old) =>
       old ? { ...old, settings: { ...old.settings, ...result.settings } } : old,
     );

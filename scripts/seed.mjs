@@ -229,7 +229,7 @@ function normalizeSettings(raw) {
   const provider = AI_PROVIDERS.includes(aiRaw.provider) ? aiRaw.provider : 'custom';
   const ai = {
     provider,
-    baseUrl: aiRaw.baseUrl || (provider === 'deepseek' ? 'https://api.deepseek.com/v1' : ''),
+    baseUrl: aiRaw.baseUrl || (provider === 'deepseek' ? 'https://api.deepseek.com' : ''),
     model: aiRaw.model || '',
     prompts: {
       describe:
@@ -242,7 +242,7 @@ function normalizeSettings(raw) {
   };
   if (!aiRaw.provider && !aiRaw.baseUrl && !aiRaw.model) {
     ai.provider = 'deepseek';
-    ai.baseUrl = 'https://api.deepseek.com/v1';
+    ai.baseUrl = 'https://api.deepseek.com';
     ai.model = '';
   }
   const webdav = {

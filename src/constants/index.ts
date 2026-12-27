@@ -18,6 +18,7 @@ export const API_ENDPOINTS = {
   ME: '/api/auth/me',
   WEBDAV: '/api/webdav',
   AI: '/api/ai',
+  AI_CREDENTIALS: '/api/ai/credentials',
 } as const;
 
 export const SECURITY_CONFIG = {

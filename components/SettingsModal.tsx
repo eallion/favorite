@@ -22,8 +22,8 @@ import NavigationThemePicker from './NavigationThemePicker';
 import { LogoSelect } from '../src/components/LogoSelect';
 import { SearchEngineLogo } from '../src/components/SearchEngineLogo';
 import { AI_PROVIDER_LOGOS } from '../src/components/icons/AILogos';
-import { testAIConnection } from '../services/geminiService';
-import { listAIModels } from '../src/api/ai';
+import { listAIModels, testAIConnection } from '../services/geminiService';
+import { AI_PROVIDERS, DEFAULT_AI_PROMPTS } from '../src/constants/ai';
 import { clearLocalCatalogCache } from '../src/api/catalog';
 import {
   cacheIcons,
@@ -44,15 +44,6 @@ interface SettingsModalProps {
   supportsUpload?: boolean;
   initialView?: SettingsView;
 }
-
-const AI_PROVIDERS: Array<{ id: string; label: string; defaultBaseUrl: string; docUrl?: string }> = [
-  { id: 'claude', label: 'Claude', defaultBaseUrl: 'https://api.anthropic.com/v1', docUrl: 'https://docs.anthropic.com' },
-  { id: 'openai', label: 'OpenAI', defaultBaseUrl: 'https://api.openai.com/v1', docUrl: 'https://platform.openai.com/docs' },
-  { id: 'gemini', label: 'Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', docUrl: 'https://ai.google.dev/gemini-api/docs/openai' },
-  { id: 'grok', label: 'Grok', defaultBaseUrl: 'https://api.x.ai/v1', docUrl: 'https://docs.x.ai' },
-  { id: 'deepseek', label: 'DeepSeek', defaultBaseUrl: 'https://api.deepseek.com/v1', docUrl: 'https://platform.deepseek.com' },
-  { id: 'custom', label: 'OpenAI 兼容端点', defaultBaseUrl: '' },
-];
 
 const WEATHER_PROVIDERS: Array<{
   id: WeatherProvider;
@@ -92,12 +83,6 @@ const ICON_SOURCE_OPTIONS: Array<{ id: IconSourceType; label: string; descriptio
   { id: 'customurl', label: '自定义图片 URL', description: '使用自定义 URL 模板，支持 {domain} 与 {url} 占位符。' },
   { id: 'customapi', label: '自定义 API', description: '使用自定义 API 地址，支持 URL 或 DOMAIN 参数。' },
 ];
-
-const DEFAULT_AI_PROMPTS = {
-  describe: 'Title: {title}\nURL: {url}\n请用简体中文写一句不超过 15 个词的网站简介，只返回简介文本，不要引号。',
-  suggestCategory:
-    'Website: "{title}" ({url})\n\nAvailable Categories:\n{categories}\n\nReturn ONLY the id of the best matching category. If unsure, return \'common\'.',
-};
 
 interface Draft {
   site: SiteConfig;
@@ -550,6 +535,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
     if (draft.ai.clearApiKey && !draft.ai.apiKey) {
+      toast.warning('请先填写 API Key');
+      return;
+    }
+    if (!draft.ai.apiKey && !draft.ai.hasApiKey) {
       toast.warning('请先填写 API Key');
       return;
     }
@@ -1663,6 +1652,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
           <section className={sectionClass}>
             <h4 className={sectionTitleClass}><BookOpen size={16} /> AI 配置</h4>
             <div className="space-y-4">
+              <div className="rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-3 py-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                <span className="font-semibold text-blue-600 dark:text-blue-400">浏览器直连：</span>
+                API 配置与 Key 仍保存在 EdgeOne 后台，仅登录用户可读取；获取模型、测试连接、生成描述与分类建议均由当前浏览器直接请求服务商，不经过本站服务器。Key 只保存在浏览器内存，退出登录后清除；自定义 Base URL 需使用 HTTPS，部分网络或组织策略（如 Anthropic 的 Legacy ZDR / HIPAA）可能阻止直连。
+              </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className={labelClass}>AI 提供商</label>
@@ -1707,13 +1700,13 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between gap-2 mt-1">
                   <p className="text-xs text-slate-400">
                     {draft.ai.apiKey && draft.ai.apiKey.trim()
-                      ? '将保存到服务端设置面板，不会回传浏览器。'
+                      ? '将保存到 EdgeOne 后台；AI 请求时下发给已登录浏览器，用于直连服务商。'
                       : draft.ai.clearApiKey
                         ? '保存后将清除已配置的 API Key。'
                         : draft.ai.hasApiKey
                           ? draft.ai.apiKeySource === 'env'
-                            ? '已配置（服务端环境变量 AI_API_KEY）'
-                            : '已配置（设置面板）'
+                            ? '已配置（服务端环境变量 AI_API_KEY，浏览器直连时读取）'
+                            : '已配置（设置面板，浏览器直连时读取）'
                           : '未配置 API Key'}
                   </p>
                   {draft.ai.hasApiKey && !draft.ai.clearApiKey && (
@@ -1754,7 +1747,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
                 <p className="text-xs text-slate-400 mt-1">
-                  模型不会预置默认值，需填写 API Key 后从服务商获取或手动输入。
+                  模型不会预置默认值，需填写 API Key 后由浏览器直连服务商获取或手动输入。
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2">

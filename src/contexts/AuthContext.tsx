@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { STORAGE_KEYS } from '../constants';
+import { clearAICredentialsCache } from '../api/ai';
 import { useCatalogQuery, CATALOG_QUERY_KEY } from '../hooks/useCatalogQuery';
 import {
   changePassword as apiChangePassword,
@@ -91,6 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const handler = () => {
       clearMarkerCookie();
+      clearAICredentialsCache();
       setMarkerPresent(false);
       queryClient.setQueryData<AuthMeResponse>(ME_QUERY_KEY, (old) => ({
         setupRequired: old?.setupRequired ?? false,
@@ -164,6 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuth = () => {
     clearMarkerCookie();
+    clearAICredentialsCache();
     setMarkerPresent(false);
     queryClient.setQueryData<AuthMeResponse>(ME_QUERY_KEY, (old) => ({
       setupRequired: old?.setupRequired ?? false,

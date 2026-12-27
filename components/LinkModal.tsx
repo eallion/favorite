@@ -312,26 +312,36 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
     setIsGenerating(true);
 
-    // Parallel execution for speed
     try {
         const descPromise = generateLinkDescription(title, url, aiConfig);
 
         // 只有在新建链接时才使用AI建议分类，编辑时保持原有分类
-        let catPromise = Promise.resolve(null);
+        let catPromise: Promise<string | null> = Promise.resolve(null);
         if (!initialData) {
             catPromise = suggestCategory(title, url, categories, aiConfig);
         }
 
-        const [desc, cat] = await Promise.all([descPromise, catPromise]);
+        const [descResult, catResult] = await Promise.allSettled([descPromise, catPromise]);
 
-        if (desc) setDescription(desc);
+        if (descResult.status === 'fulfilled' && descResult.value) {
+            setDescription(descResult.value);
+        }
         // 只有是新建链接且AI生成了分类建议时，才设置分类
-        if (cat && !initialData) {
-            setCategoryId(cat);
+        if (catResult.status === 'fulfilled' && catResult.value && !initialData) {
+            setCategoryId(catResult.value);
         }
 
-    } catch (e) {
+        const failed = descResult.status === 'rejected'
+            ? descResult.reason
+            : catResult.status === 'rejected'
+                ? catResult.reason
+                : null;
+        if (failed) {
+            toast.error(failed?.message || 'AI 自动填写失败');
+        }
+    } catch (e: any) {
         console.error("AI Assist failed", e);
+        toast.error(e?.message || 'AI 自动填写失败');
     } finally {
         setIsGenerating(false);
     }

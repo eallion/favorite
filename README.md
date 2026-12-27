@@ -21,7 +21,7 @@
 - **账号与安全**：管理员 / 编辑角色、启用禁用、重置密码、重置二次验证、TOTP 两步验证、一次性恢复码、Passkey 登录、头像上传
 - **数据备份**：EdgeOne Makers Blob 版本化备份、WebDAV 云同步、JSON 备份导入导出、Chrome 书签 HTML 导入
 - **存储清理**：查看 EdgeOne 存储用量，一键清理未引用 Blob、失效缓存、过期会话与登录记录
-- **AI 辅助**：服务端代理 OpenAI 兼容端点，自动填写描述、建议分类，支持连接测试与模型列表
+- **AI 辅助**：API 配置与 Key 保存在 EdgeOne 后台，由已登录用户的浏览器直连 Claude / OpenAI / Gemini / Grok / DeepSeek / OpenAI 兼容端点，自动填写描述、建议分类，支持连接测试与模型列表
 - **小组件**：Mastodon / Memos 滚动 Ticker、实时天气
 - **浏览器扩展**：Chrome / Firefox 扩展通过令牌调用接口添加链接
 
@@ -151,7 +151,7 @@
 | `COOKIE_SECRET` | 会话签名与密钥派生根密钥，至少 32 字节 | 是 |
 | `APP_ORIGIN` | 正式访问域名，例如 `https://nav.example.com`，不要带末尾斜杠 | 生产必填 |
 | `EXTENSION_TOKEN` | 浏览器扩展调用 `/api/link`、`/api/storage` 的令牌 | 使用扩展时必填 |
-| `AI_API_KEY` | AI 服务端代理密钥，OpenAI 兼容端点；也可在设置面板中填写 | 按需 |
+| `AI_API_KEY` | AI API Key 服务端兜底（设置面板未填写时使用）；浏览器直连时仅下发给已登录用户浏览器 | 按需 |
 | `WEBDAV_PASSWORD` | WebDAV 云同步服务端密码 | 使用 WebDAV 时必填 |
 | `CRON_SECRET` | 外部调用 `/api/cron/dead-link-check` 时的校验密钥；EdgeOne 定时任务本身不需要 | 按需 |
 | `BLOB_BACKUP_STORE` | 默认备份存储名称，未设置时使用 `favorite-backups` | 按需 |
@@ -370,11 +370,15 @@ makers dev -n <project-name>
 - 支持账号头像上传、密码修改。
 - 密码使用 scrypt 加盐哈希；会话只保存 Token 哈希；TOTP 密钥使用 AES-256-GCM 加密存储。
 - 写操作校验 Origin；生产环境必须正确配置 `APP_ORIGIN`。
+- AI API Key 保存在服务端设置中，但会通过需登录的 `/api/ai/credentials` 下发给已登录用户浏览器用于直连；仅适合可信管理员 / 编辑使用。
 
 ### 搜索、AI 与小组件
 
 - 默认使用站内搜索；可切换站外搜索引擎，支持添加多个自定义搜索引擎。
-- AI 使用 OpenAI 兼容端点，可在设置面板配置服务商、Base URL、模型与 API Key，或使用服务端 `AI_API_KEY`。
+- AI 采用**浏览器直连**：服务商、Base URL、模型、提示词与 API Key 仍保存在 EdgeOne 后台；仅登录用户可通过 `POST /api/ai/credentials` 读取配置与 Key（`Cache-Control: no-store`），获取模型、测试连接、生成描述与分类建议均由当前浏览器直接请求服务商，不经过本站服务器。
+- 浏览器直连的 Key 只保存在浏览器内存，不写入 `localStorage`，退出登录或会话失效后清除；`/api/config`、`/api/catalog` 等公开接口只返回 `hasApiKey` / `apiKeySource`，不返回 Key。该模式适合可信管理员 / 编辑使用，请勿向不可信账号开放登录。
+- 默认按各服务商当前官方接口实现：Claude 使用 Messages API（`anthropic-version: 2026-10-21`，浏览器请求带 `anthropic-dangerous-direct-browser-access: true`，不发送已移除的 `temperature` / `top_p` / `top_k`）；OpenAI 与 Grok 优先使用 Responses API，404/405/501 时回退 Chat Completions；Gemini 使用 Interactions API（`x-goog-api-key`，`store: false`），旧版 `generateContent` 作为回退；DeepSeek 与自定义端点使用 OpenAI 兼容 Chat Completions。OpenAI 兼容中转请选择“OpenAI 兼容端点”，不要选 Gemini。
+- 浏览器直连依赖本机网络能访问服务商且服务商允许跨域（CORS）；自定义 Base URL 在生产环境需使用 HTTPS（页面 CSP 仅允许同源与 `https:` 连接）。部分网络环境（如无法直连 OpenAI / Grok）或组织策略（如 Anthropic 的 Legacy ZDR / HIPAA）会阻止直连；OpenAI 的部分 4xx 错误可能被浏览器隐藏为网络错误。旧版服务端 `/api/ai` 仍保留用于兼容，但前端 AI 功能不再经过它。
 - 滚动 Ticker 支持 Mastodon、Memos 与自定义内容。
 - 天气支持今日诗词、和风天气、OpenWeather、Visual Crossing、AccuWeather、Open-Meteo。
 
@@ -382,11 +386,11 @@ makers dev -n <project-name>
 
 | 路径 | 方法 | 说明 |
 | --- | --- | --- |
-| `/api/catalog` | GET | 公共目录，返回链接、分类、公开配置与版本信息，支持 ETag / 304 |
+| `/api/catalog` | GET | 公共目录，返回链接、分类、公开配置与版本信息，支持 ETag / 304；不返回 AI Key |
 | `/api/favicon?key=` | GET | 读取 Blob 图标 |
 | `/api/favicon?domain=` | GET | 读取已有域名缓存或直接抓取图标，不自动写入 Blob |
 | `/api/auth/*` | GET / POST / PATCH / DELETE | 登录、初始化、TOTP、Passkey、账号管理 |
-| `/api/config` | GET / PUT | 读取 / 保存公开配置 |
+| `/api/config` | GET / PUT | 读取 / 保存公开配置；不返回 AI Key |
 | `/api/links` | POST | 创建链接 |
 | `/api/links/:id` | PATCH / DELETE | 更新 / 删除链接 |
 | `/api/links/batch-delete` | POST | 批量删除链接 |
@@ -402,7 +406,8 @@ makers dev -n <project-name>
 | `/api/upload/url` | POST | 生成 Blob 直传地址 |
 | `/api/navigation/replace` | POST | 整批替换链接与分类（导入 / 恢复） |
 | `/api/blob-backup` | POST | EdgeOne 版本化备份：check / upload / list / download / delete |
-| `/api/ai` | POST | AI 描述、分类建议、连接测试、模型列表 |
+| `/api/ai/credentials` | POST | 读取 AI 配置与 Key（需登录，`Cache-Control: no-store`，供浏览器直连） |
+| `/api/ai` | POST | 旧版服务端 AI 代理（兼容保留） |
 | `/api/webdav` | POST | WebDAV 连接检查、上传、下载 |
 | `/api/cron/dead-link-check` | POST | 死链检测定时任务 |
 | `/api/link` | POST | 浏览器扩展添加链接（`EXTENSION_TOKEN`） |
@@ -476,6 +481,9 @@ makers dev -n <project-name>
 
 **AI 功能提示未配置密钥？**
 在设置面板填写 API Key，或在生产环境配置 `AI_API_KEY` 后重新部署。
+
+**AI 浏览器直连失败？**
+先确认当前浏览器能访问服务商且已登录，再检查 Base URL、模型与 API Key。若提示网络 / CORS 错误，可能是本机网络无法直连（如 OpenAI / Grok 需要代理）、服务商 CORS 限制，或 Anthropic 组织启用了 Legacy ZDR / HIPAA 等禁止浏览器请求的设置。旧版 `/api/ai` 仅作兼容保留，前端不会自动回退到服务端代理。
 
 ## Inspiration
 

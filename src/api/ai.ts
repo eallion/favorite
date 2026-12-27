@@ -1,32 +1,39 @@
 import { apiPost } from './client';
+import { API_ENDPOINTS } from '../constants';
+import type { AIProvider, AIPrompts } from '../../types';
 
-export interface AIActionConfig {
-  provider?: string;
-  baseUrl?: string;
-  model?: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
+export interface AICredentials {
+  provider: AIProvider;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  prompts: Required<AIPrompts>;
+  hasApiKey: boolean;
+  apiKeySource?: 'settings' | 'env' | 'none';
 }
 
-export function runAiAction(payload: {
-  action: 'describe' | 'suggest-category' | 'test' | 'models';
-  title?: string;
-  url?: string;
-  categories?: Array<{ id: string; name: string }>;
-  config?: AIActionConfig;
-}) {
-  return apiPost<{
-    text?: string;
-    categoryId?: string | null;
-    ok?: boolean;
-    message?: string;
-    latencyMs?: number;
-    provider?: string;
-    model?: string;
-    models?: string[];
-  }>('/api/ai', payload);
+let cachedCredentials: AICredentials | null = null;
+let inflight: Promise<AICredentials> | null = null;
+let generation = 0;
+
+export async function getAICredentials(options: { force?: boolean } = {}): Promise<AICredentials> {
+  if (!options.force && cachedCredentials) return cachedCredentials;
+  if (!options.force && inflight) return inflight;
+  const current = ++generation;
+  const request = apiPost<AICredentials>(API_ENDPOINTS.AI_CREDENTIALS)
+    .then((data) => {
+      if (current === generation) cachedCredentials = data;
+      return data;
+    })
+    .finally(() => {
+      if (current === generation) inflight = null;
+    });
+  inflight = request;
+  return request;
 }
 
-export function listAIModels(config: AIActionConfig) {
-  return runAiAction({ action: 'models', config });
+export function clearAICredentialsCache(): void {
+  generation += 1;
+  cachedCredentials = null;
+  inflight = null;
 }

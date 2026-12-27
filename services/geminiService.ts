@@ -1,38 +1,29 @@
-import { AIConfig } from '../types';
-import { runAiAction } from '../src/api/ai';
+import type { AIConfig } from '../types';
+import {
+  describeLink,
+  listProviderModels,
+  resolveAIConfig,
+  suggestLinkCategory,
+  testProviderConnection,
+} from '../src/services/aiClient';
 
 export const generateLinkDescription = async (
   title: string,
   url: string,
-  _config?: AIConfig,
+  config?: Partial<AIConfig>,
 ): Promise<string> => {
-  try {
-    const result = await runAiAction({ action: 'describe', title, url });
-    return result.text || '无法生成描述';
-  } catch (error) {
-    console.error('AI describe failed:', error);
-    return '生成描述失败';
-  }
+  const resolved = await resolveAIConfig(config);
+  return describeLink(resolved, title, url);
 };
 
 export const suggestCategory = async (
   title: string,
   url: string,
   categories: { id: string; name: string }[],
-  _config?: AIConfig,
+  config?: Partial<AIConfig>,
 ): Promise<string | null> => {
-  try {
-    const result = await runAiAction({
-      action: 'suggest-category',
-      title,
-      url,
-      categories: categories.map((c) => ({ id: c.id, name: c.name })),
-    });
-    return result.categoryId || null;
-  } catch (error) {
-    console.error('AI suggest failed:', error);
-    return null;
-  }
+  const resolved = await resolveAIConfig(config);
+  return suggestLinkCategory(resolved, title, url, categories);
 };
 
 export interface AITestResult {
@@ -43,19 +34,20 @@ export interface AITestResult {
   message?: string;
 }
 
-export const testAIConnection = async (
-  config?: { provider?: string; baseUrl?: string; model?: string; apiKey?: string },
-): Promise<AITestResult> => {
+export const testAIConnection = async (config?: Partial<AIConfig>): Promise<AITestResult> => {
   try {
-    const result = await runAiAction({ action: 'test', config });
-    return {
-      ok: Boolean(result.ok),
-      provider: result.provider,
-      model: result.model,
-      latencyMs: result.latencyMs,
-      message: result.message,
-    };
+    const resolved = await resolveAIConfig(config);
+    if (!resolved.model) {
+      return { ok: false, provider: resolved.provider, model: resolved.model, message: '请先获取并选择模型' };
+    }
+    return await testProviderConnection(resolved);
   } catch (error: any) {
     return { ok: false, message: error?.message || 'AI 连接测试失败' };
   }
+};
+
+export const listAIModels = async (config?: Partial<AIConfig>): Promise<{ models: string[] }> => {
+  const resolved = await resolveAIConfig(config);
+  const models = await listProviderModels(resolved);
+  return { models };
 };

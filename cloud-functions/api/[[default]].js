@@ -66,7 +66,7 @@ import {
 } from './_shared/_icons.js';
 import { applyHealthPolicy, checkLinksHealth, checkSingleLinkHealth } from './_shared/_health.js';
 import { testFaviconSources } from './_shared/_favicon.js';
-import { runAiAction } from './_shared/_ai.js';
+import { getAiRuntimeConfig, runAiAction } from './_shared/_ai.js';
 import { runWebdavAction } from './_shared/_webdav.js';
 import { runBlobBackupAction } from './_shared/_blob_backup.js';
 import { assertPublicHttpUrl, safeFetchBuffer } from './_shared/_ssrf.js';
@@ -707,6 +707,16 @@ app.post('/storage/cleanup', async (c) => {
 });
 
 // ---- AI / WebDAV ----
+app.post('/ai/credentials', async (c) => {
+  const db = getDb(c.env);
+  await requireAuth(c, c.env, db);
+  const config = await getAiRuntimeConfig(db, c.env, null, { requireModel: false });
+  c.header('Cache-Control', 'no-store, max-age=0');
+  c.header('Pragma', 'no-cache');
+  c.header('Vary', 'Cookie');
+  return c.json({ ...config, hasApiKey: true });
+});
+
 app.post('/ai', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db);

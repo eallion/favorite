@@ -16,6 +16,40 @@ export const SETTINGS_KEYS = [
 
 export const AI_PROVIDERS = ['claude', 'openai', 'gemini', 'grok', 'deepseek', 'custom'];
 
+export const AI_PROVIDER_DEFAULT_BASE_URL = {
+  claude: 'https://api.anthropic.com/v1',
+  openai: 'https://api.openai.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  grok: 'https://api.grok.com/v1',
+  deepseek: 'https://api.deepseek.com',
+  custom: '',
+};
+
+export function normalizeAiBaseUrl(provider, rawBaseUrl) {
+  const baseUrl = String(rawBaseUrl || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) return '';
+  try {
+    const url = new URL(baseUrl);
+    if (provider === 'gemini' && url.hostname === 'generativelanguage.googleapis.com') {
+      const path = url.pathname.replace(/\/+$/, '');
+      if (path === '/v1beta/openai' || path === '/v1/openai') {
+        return `${url.origin}${path.replace(/\/openai$/, '')}`;
+      }
+      if (!path) return `${url.origin}/v1beta`;
+    }
+    if (provider === 'grok') {
+      if (baseUrl === 'https://api.x.ai' || baseUrl === 'https://api.x.ai/v1') return 'https://api.grok.com/v1';
+      if (baseUrl === 'https://api.grok.com') return 'https://api.grok.com/v1';
+    }
+    if (provider === 'deepseek' && baseUrl === 'https://api.deepseek.com/v1') return 'https://api.deepseek.com';
+    if (provider === 'claude' && baseUrl === 'https://api.anthropic.com') return 'https://api.anthropic.com/v1';
+    if (provider === 'openai' && baseUrl === 'https://api.openai.com') return 'https://api.openai.com/v1';
+  } catch {
+    return baseUrl;
+  }
+  return baseUrl;
+}
+
 export const NAVIGATION_NAME_THEME_IDS = [
   'gradient',
   'ocean',
@@ -126,7 +160,7 @@ export const DEFAULT_BLOB_BACKUP = {
 
 export const DEFAULT_AI = {
   provider: 'deepseek',
-  baseUrl: 'https://api.deepseek.com/v1',
+  baseUrl: AI_PROVIDER_DEFAULT_BASE_URL.deepseek,
   model: '',
   prompts: {
     describe: '',
@@ -265,7 +299,7 @@ export function buildPublicSettings(rows = {}, env = {}) {
   const envAiKey = String(env?.AI_API_KEY || '').trim();
   const ai = {
     provider,
-    baseUrl: rawAi.baseUrl || '',
+    baseUrl: normalizeAiBaseUrl(provider, rawAi.baseUrl || ''),
     model: rawAi.model || '',
     prompts: {
       describe: typeof rawPrompts.describe === 'string' ? rawPrompts.describe : '',
@@ -304,7 +338,10 @@ function sanitizeAi(input, existing) {
   const nextPrompts = next.prompts && typeof next.prompts === 'object' ? next.prompts : {};
   const out = {
     provider,
-    baseUrl: typeof next.baseUrl === 'string' ? next.baseUrl : base.baseUrl || '',
+    baseUrl: normalizeAiBaseUrl(
+      provider,
+      typeof next.baseUrl === 'string' ? next.baseUrl : base.baseUrl || '',
+    ),
     model: typeof next.model === 'string' ? next.model : base.model || '',
     prompts: {
       describe:

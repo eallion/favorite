@@ -472,28 +472,28 @@ async function main() {
     return;
   }
 
-  const url = process.env.MY_PG_URL;
-  const secret = process.env.MY_PG_SECRET_KEY;
+  const url = process.env.FAVORITE_URL;
+  const secret = process.env.FAVORITE_SECRET_KEY;
   if (!url || !secret) {
-    console.error('[seed] 缺少 MY_PG_URL / MY_PG_SECRET_KEY，请在本地 .env.local 或临时环境变量中提供');
+    console.error('[seed] 缺少 FAVORITE_URL / FAVORITE_SECRET_KEY，请在本地 .env.local 或临时环境变量中提供');
     process.exit(1);
   }
   const db = createClient(url, secret);
-  const existing = await db.from('settings').select('value').eq('key', 'seed_meta').maybeSingle();
+  const existing = await db.from('favorite_settings').select('value').eq('key', 'seed_meta').maybeSingle();
   if (existing?.error) throw new Error(existing.error.message || '查询 seed_meta 失败');
   if (existing?.data && !force) {
     console.log('[seed] 已导入过，跳过。如需强制重导请加 --force');
     return;
   }
 
-  const oldRows = await db.from('links').select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url');
+  const oldRows = await db.from('favorite_links').select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url');
   const oldIcons = [];
   for (const row of oldRows?.data || []) {
     for (const value of [row.icon, row.custom_icon_url, row.edgeone_blob_url, row.cloudflare_r2_url]) {
       if (typeof value === 'string' && value.startsWith('/api/favicon?key=')) oldIcons.push(value);
     }
   }
-  const navResult = await db.rpc('replace_navigation', {
+  const navResult = await db.rpc('favorite_replace_navigation', {
     p_links: links,
     p_categories: categories,
   });
@@ -511,9 +511,9 @@ async function main() {
       links: links.length,
     },
   }).map(([key, value]) => ({ key, value, updated_at: now }));
-  const upsert = await db.from('settings').upsert(rows);
+  const upsert = await db.from('favorite_settings').upsert(rows);
   if (upsert?.error) throw new Error(upsert.error.message || '写入 settings 失败');
-  const cleanup = await db.from('settings').delete().in('key', ['mastodon', 'view']);
+  const cleanup = await db.from('favorite_settings').delete().in('key', ['mastodon', 'view']);
   if (cleanup?.error) console.warn('[seed] 清理旧设置键失败:', cleanup.error.message || '');
   await cleanupOldIcons(db, oldIcons);
 
@@ -555,16 +555,16 @@ async function cleanupOldIcons(db, oldIcons) {
     const key = extractBlobKey(url);
     if (!key || key.startsWith('snapshots/') || !/^(uploads|favicon)\/[a-zA-Z0-9._\-/]+$/.test(key)) continue;
     try {
-      const cache = await db.from('favicon_cache').select('domain').eq('blob_key', key).limit(1);
+      const cache = await db.from('favorite_favicon_cache').select('domain').eq('blob_key', key).limit(1);
       if (Array.isArray(cache?.data) && cache.data.length > 0) continue;
-      const links = await db.from('links').select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url');
+      const links = await db.from('favorite_links').select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url');
       const linkReferenced = (links?.data || []).some((row) =>
         [row.icon, row.custom_icon_url, row.edgeone_blob_url, row.cloudflare_r2_url].some(
           (value) => extractBlobKey(value) === key,
         ),
       );
       if (linkReferenced) continue;
-      const settings = await db.from('settings').select('value');
+      const settings = await db.from('favorite_settings').select('value');
       const needle = `/api/favicon?key=${encodeURIComponent(key)}`;
       const settingsReferenced = (settings?.data || []).some((row) => {
         const text = JSON.stringify(row.value || '');

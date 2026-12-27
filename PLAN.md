@@ -66,8 +66,8 @@
   - 所有服务端依赖必须在 Node 20 下运行 smoke test。
 - **PostgreSQL**：
   - SDK：`@edgeone/makers-pg@^0.0.2`（PostgREST HTTPS Data API，无 `postgres://` TCP 连接）。
-  - 环境变量：`MY_PG_URL`、`MY_PG_SECRET_KEY`，默认前缀 `MY_PG`；禁止 `VITE_`、`NEXT_PUBLIC_` 等前端公开前缀。
-  - 表位于 `public`，`from()`/`rpc()` 只传裸名。
+  - 环境变量：`FAVORITE_URL`、`FAVORITE_SECRET_KEY`（绑定前缀 `FAVORITE`）；禁止 `VITE_`、`NEXT_PUBLIC_` 等前端公开前缀。
+  - 表位于 `public`，统一使用 `favorite_` 前缀（表、函数、索引、序列、触发器），以支持与其他项目共用一个 PostgreSQL；`from()`/`rpc()` 只传带前缀的裸名。
   - 网关可能拒绝部分 SQL（例如顶层 `WITH`、`pg_sleep()` 等），所有 DDL、RPC 必须先在真实 Makers PG 验证；不能只在本地 PostgreSQL 通过。
   - 免费版配额：单库 100 MB、7 天无请求自动暂停；`sessions.last_seen_at` 更新节流，清理过期数据。
 - **Blob**：
@@ -125,7 +125,7 @@
 - 构建参考：根目录 `./`、Vite 预设、根据 `pnpm-lock.yaml` 自动使用 `pnpm install`、构建命令 `pnpm build`、输出目录 `dist`、构建 Node 22.x（`.node-version`/`.nvmrc` 统一）。
 - PostgreSQL 绑定、解绑、修改前缀或环境变量修改后必须重新部署才生效。
 - 首次部署顺序：
-  1. 创建数据库并绑定项目，确认状态 `READY`、前缀 `MY_PG`。
+  1. 创建数据库并绑定项目，确认状态 `READY`、前缀 `FAVORITE`。
   2. 推送含 DDL 迁移的代码并完成部署，自动执行 `db/migrations/0001_init.sql`（含 `catalog_state` 表/触发器、`favicon_cache` 表与事务 RPC）。
   3. 在冻结旧写入或导出最新线上快照的前提下，使用本地临时环境变量运行一次 `scripts/seed.mjs`（Node 20+ 可运行，SQLite 解析使用 `sql.js`；`.env.local` 必须被 `.gitignore` 忽略，不提交密钥）。
   4. 验证数据、图标、账号初始化与业务接口后切换流量；迁移完成后清理旧目录。
@@ -352,7 +352,7 @@ Makers 存储
 - 所有表启用 RLS。
 - 撤销 `public`、`anon`、`authenticated` 的表权限与函数执行权限。
 - 仅向 `service_role` 授予 `select, insert, update, delete` 与 RPC 执行权限。
-- 浏览器不直接访问 PostgreSQL，全部通过 Cloud Functions 使用 `MY_PG_SECRET_KEY` 访问。
+- 浏览器不直接访问 PostgreSQL，全部通过 Cloud Functions 使用 `FAVORITE_SECRET_KEY` 访问。
 
 ### 4.4 RPC 函数（在真实 Makers PG 验证）
 
@@ -426,7 +426,7 @@ Makers 存储
   - `favorite_session` 与 `favorite_has_session` 两个 Cookie 必须设置完全一致的 `Max-Age` / `Expires` 与 `Path=/`；401/登出响应统一清除双 Cookie；前端 JS 清理同 Path 的 `favorite_has_session` 兜底。
   - **强制改密后端拦截**：当当前会话 `user.must_change_password === true` 时，鉴权中间件除 `GET /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/logout` 外，对 TOTP setup/enable/disable、Passkey 注册/删除、账号管理、内容写入、配置、上传、AI、WebDAV、健康检测等所有受保护接口统一返回 `403 { code: 'PASSWORD_CHANGE_REQUIRED' }`。
   - **即时失效校验**：会话鉴权查询嵌套读取 `users(is_active, role, must_change_password)`，确保被禁用账号即时返回 401/403；账号状态、角色、凭证变更必须通过事务 RPC 同步撤销会话。
-- **敏感数据永不返回**：`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、API Key 明文与哈希、`MY_PG_SECRET_KEY`、分类密码哈希、TOTP 密钥、恢复码哈希、会话哈希、Passkey 公钥、`seed_meta`、`catalog_state` 内部结构。
+- **敏感数据永不返回**：`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、API Key 明文与哈希、`FAVORITE_SECRET_KEY`、分类密码哈希、TOTP 密钥、恢复码哈希、会话哈希、Passkey 公钥、`seed_meta`、`catalog_state` 内部结构。
 - 分类锁边界：分类锁为 UI 级锁定，`/api/catalog` 仍返回全量链接以支持公共缓存；如未来需要真正按用户隐藏私密分类，需拆私有接口，不在本次范围内。
 
 ### 6.2 账号与认证接口（`api/auth/[[default]].js`）
@@ -811,7 +811,7 @@ Makers 存储
 ### 11.1 静态检查
 
 - `pnpm install`、`pnpm type-check`、`pnpm build` 通过。
-- 构建产物不含 `MY_PG_SECRET_KEY`、`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、API Key 明文。
+- 构建产物不含 `FAVORITE_SECRET_KEY`、`AI_API_KEY`、`WEBDAV_PASSWORD`、`COOKIE_SECRET`、`DEV_ADMIN_TOKEN`、API Key 明文。
 - 源码无 Cloudflare Access、`@vercel/kv`、`@google/genai` 残留。
 - 现有部署配置与 Git 配置未变更。
 - Hono 云函数入口在真实 Makers 构建中被识别，无未导出 `onRequest` 路由丢失。
@@ -855,7 +855,7 @@ Makers 存储
 ### 11.5 部署后验证
 
 - Makers 控制台构建成功，GitHub 推送触发部署正常；现有部署配置未改。
-- PostgreSQL 与 Cloud Functions 位于默认广州/匹配区域，`MY_PG_*` 注入正常。
+- PostgreSQL 与 Cloud Functions 位于默认广州/匹配区域，`FAVORITE_*` 注入正常。
 - 正式已备案 HTTPS 域名绑定并配置 `APP_ORIGIN`；Passkey/TOTP 正常。
 - `/api/catalog` 二次请求命中浏览器缓存/304 或实测 CDN；`/icons/*` 长缓存命中。
 - 监控免费版配额：PG 100 MB/7 天暂停、Blob 1 GB/操作/传输、Cloud Functions 100 万次/5 GB 数据传输。

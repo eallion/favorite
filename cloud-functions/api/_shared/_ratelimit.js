@@ -25,7 +25,7 @@ export async function getRateLimitCount(db, scope, identifier, ipHash = '', wind
   const since = new Date(Date.now() - windowMinutes * 60 * 1000).toISOString();
   const [identifierRows, ipRows] = await Promise.all([
     db
-      .from('login_attempts')
+      .from('favorite_login_attempts')
       .select('id')
       .eq('scope', scope)
       .eq('identifier', identifier)
@@ -33,7 +33,7 @@ export async function getRateLimitCount(db, scope, identifier, ipHash = '', wind
       .limit(200),
     ipHash
       ? db
-          .from('login_attempts')
+          .from('favorite_login_attempts')
           .select('id')
           .eq('scope', scope)
           .eq('ip_hash', ipHash)
@@ -55,7 +55,7 @@ export async function isRateLimited(db, scope, identifier, ipHash, limits = {}) 
 
 export async function recordAttempt(db, scope, identifier, ipHash = '') {
   try {
-    await db.from('login_attempts').insert({
+    await db.from('favorite_login_attempts').insert({
       scope,
       identifier: String(identifier || '').slice(0, 200),
       ip_hash: String(ipHash || ''),

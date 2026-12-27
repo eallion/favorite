@@ -31,7 +31,7 @@ export async function requireApiKey(c, db, permission) {
   if (provided.length > 512) apiError(401, 'API_KEY_INVALID', 'API Key 无效');
 
   const row = unwrap(
-    await db.from('api_keys').select('*').eq('key_hash', sha256Hex(provided)).maybeSingle(),
+    await db.from('favorite_api_keys').select('*').eq('key_hash', sha256Hex(provided)).maybeSingle(),
   );
   if (!row) apiError(401, 'API_KEY_INVALID', 'API Key 无效');
 
@@ -50,7 +50,7 @@ export async function requireApiKey(c, db, permission) {
     try {
       unwrap(
         await db
-          .from('api_keys')
+          .from('favorite_api_keys')
           .update({ last_used_at: new Date().toISOString() })
           .eq('id', row.id),
       );

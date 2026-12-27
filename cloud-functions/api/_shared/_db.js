@@ -23,10 +23,10 @@ const ERROR_MESSAGES = {
 };
 
 export function getDb(env) {
-  if (!env?.MY_PG_URL || !env?.MY_PG_SECRET_KEY) {
-    throw new ApiError(503, 'DB_NOT_CONFIGURED', '数据库环境变量未配置，请检查 PostgreSQL 绑定并重新部署');
+  if (!env?.FAVORITE_URL || !env?.FAVORITE_SECRET_KEY) {
+    throw new ApiError(503, 'DB_NOT_CONFIGURED', '数据库环境变量未配置，请检查 PostgreSQL 绑定（FAVORITE 前缀）并重新部署');
   }
-  return createClient(env.MY_PG_URL, env.MY_PG_SECRET_KEY);
+  return createClient(env.FAVORITE_URL, env.FAVORITE_SECRET_KEY);
 }
 
 export function mapDbError(error) {
@@ -169,7 +169,7 @@ export function mapApiKeyRow(row) {
 }
 
 export async function getSettingsMap(db) {
-  const rows = unwrap(await db.from('settings').select('key,value,updated_at'));
+  const rows = unwrap(await db.from('favorite_settings').select('key,value,updated_at'));
   const map = {};
   if (Array.isArray(rows)) {
     for (const row of rows) map[row.key] = row.value ?? {};
@@ -179,7 +179,7 @@ export async function getSettingsMap(db) {
 
 export async function getSetting(db, key, fallback = {}) {
   const row = unwrap(
-    await db.from('settings').select('value,updated_at').eq('key', key).maybeSingle(),
+    await db.from('favorite_settings').select('value,updated_at').eq('key', key).maybeSingle(),
   );
   return row?.value ?? fallback;
 }
@@ -192,12 +192,12 @@ export async function upsertSettings(db, entries) {
     updated_at: now,
   }));
   if (rows.length === 0) return;
-  unwrap(await db.from('settings').upsert(rows));
+  unwrap(await db.from('favorite_settings').upsert(rows));
 }
 
 export async function getCatalogVersion(db) {
   const row = unwrap(
-    await db.from('catalog_state').select('version,updated_at').eq('id', 1).maybeSingle(),
+    await db.from('favorite_catalog_state').select('version,updated_at').eq('id', 1).maybeSingle(),
   );
   return {
     version: Number(row?.version ?? 1),
@@ -206,19 +206,19 @@ export async function getCatalogVersion(db) {
 }
 
 export async function hasUsers(db) {
-  const rows = unwrap(await db.from('users').select('id').limit(1));
+  const rows = unwrap(await db.from('favorite_users').select('id').limit(1));
   return Array.isArray(rows) && rows.length > 0;
 }
 
 export async function getUserById(db, id) {
-  return unwrap(await db.from('users').select('*').eq('id', id).maybeSingle());
+  return unwrap(await db.from('favorite_users').select('*').eq('id', id).maybeSingle());
 }
 
 export async function getActiveSession(db, tokenHash) {
   const now = new Date().toISOString();
   return unwrap(
     await db
-      .from('sessions')
+      .from('favorite_sessions')
       .select('*')
       .eq('token_hash', tokenHash)
       .is('revoked_at', null)

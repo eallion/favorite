@@ -108,11 +108,11 @@ app.use('/storage', extensionCors);
 async function resolveCategoryId(db, categoryId) {
   const id = String(categoryId || 'common');
   const row = unwrap(
-    await db.from('categories').select('id').eq('id', id).maybeSingle(),
+    await db.from('favorite_categories').select('id').eq('id', id).maybeSingle(),
   );
   if (row) return id;
   const common = unwrap(
-    await db.from('categories').select('id').eq('id', 'common').maybeSingle(),
+    await db.from('favorite_categories').select('id').eq('id', 'common').maybeSingle(),
   );
   return common ? 'common' : id;
 }
@@ -163,13 +163,13 @@ function linkPatchRow(body) {
 }
 
 async function getLinkOr404(db, id) {
-  const row = unwrap(await db.from('links').select('*').eq('id', id).maybeSingle());
+  const row = unwrap(await db.from('favorite_links').select('*').eq('id', id).maybeSingle());
   if (!row) apiError(404, 'LINK_NOT_FOUND', '链接不存在');
   return row;
 }
 
 async function getCategoryOr404(db, id) {
-  const row = unwrap(await db.from('categories').select('*').eq('id', id).maybeSingle());
+  const row = unwrap(await db.from('favorite_categories').select('*').eq('id', id).maybeSingle());
   if (!row) apiError(404, 'CATEGORY_NOT_FOUND', '分类不存在');
   return row;
 }
@@ -340,7 +340,7 @@ async function recordCronRun(db, task, result) {
 }
 
 async function runDeadLinkCheckCron(db, features) {
-  const rows = unwrap(await db.from('links').select('*')) || [];
+  const rows = unwrap(await db.from('favorite_links').select('*')) || [];
   const links = rows.map(mapLinkRow);
   links.sort((a, b) => (a.healthCheckedAt || 0) - (b.healthCheckedAt || 0));
   const started = Date.now();
@@ -351,7 +351,7 @@ async function runDeadLinkCheckCron(db, features) {
     const batch = links.slice(i, i + batchSize);
     const results = await checkLinksHealth(batch);
     const updates = applyHealthPolicy(batch, results, features);
-    await rpc(db, 'update_link_health', { p_updates: updates });
+    await rpc(db, 'favorite_update_link_health', { p_updates: updates });
     processed += batch.length;
   }
   return {
@@ -390,7 +390,7 @@ app.post('/links', async (c) => {
   const body = linkCreateSchema.parse(await readJson(c));
   const categoryId = await resolveCategoryId(db, body.categoryId);
   const row = linkInsertRow({ ...body, categoryId });
-  unwrap(await db.from('links').insert(row));
+  unwrap(await db.from('favorite_links').insert(row));
   const saved = await getLinkOr404(db, row.id);
   return c.json({ link: mapLinkRow(saved) }, 201);
 });
@@ -401,8 +401,8 @@ app.post('/links/batch-delete', async (c) => {
   const raw = await readJson(c);
   const ids = Array.isArray(raw?.ids) ? raw.ids.filter((id) => typeof id === 'string') : [];
   if (ids.length === 0) apiError(400, 'IDS_REQUIRED', '缺少要删除的链接 ID');
-  const rows = unwrap(await db.from('links').select('*').in('id', ids)) || [];
-  unwrap(await db.from('links').delete().in('id', ids));
+  const rows = unwrap(await db.from('favorite_links').select('*').in('id', ids)) || [];
+  unwrap(await db.from('favorite_links').delete().in('id', ids));
   await deleteLinkBlobsIfUnreferenced(db, rows.map(mapLinkRow));
   return c.json({ success: true, deleted: rows.length });
 });
@@ -411,7 +411,7 @@ app.post('/links/reorder', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db);
   const body = reorderSchema.parse(await readJson(c));
-  const result = await rpc(db, 'reorder_links', { p_items: body.items });
+  const result = await rpc(db, 'favorite_reorder_links', { p_items: body.items });
   return c.json({ success: true, result });
 });
 
@@ -420,11 +420,11 @@ app.post('/links/health-check', async (c) => {
   await requireAuth(c, c.env, db);
   const features = await requireDeadLinkFeature(db);
   const body = healthBatchSchema.parse(await readJson(c));
-  const rows = unwrap(await db.from('links').select('*').in('id', body.linkIds)) || [];
+  const rows = unwrap(await db.from('favorite_links').select('*').in('id', body.linkIds)) || [];
   const links = rows.map(mapLinkRow);
   const results = await checkLinksHealth(links);
   const updates = applyHealthPolicy(links, results, features);
-  await rpc(db, 'update_link_health', { p_updates: updates });
+  await rpc(db, 'favorite_update_link_health', { p_updates: updates });
   return c.json({ results: updates });
 });
 
@@ -436,7 +436,7 @@ app.post('/links/:id/health-check', async (c) => {
   const link = mapLinkRow(row);
   const result = await checkSingleLinkHealth(link);
   const [update] = applyHealthPolicy([link], [result], features);
-  await rpc(db, 'update_link_health', { p_updates: [update] });
+  await rpc(db, 'favorite_update_link_health', { p_updates: [update] });
   const updated = await getLinkOr404(db, row.id);
   return c.json({ result: update, link: mapLinkRow(updated) });
 });
@@ -449,7 +449,7 @@ app.patch('/links/:id', async (c) => {
   const body = linkUpdateSchema.parse(await readJson(c));
   const patch = linkPatchRow(body);
   if (patch.category_id) patch.category_id = await resolveCategoryId(db, patch.category_id);
-  unwrap(await db.from('links').update(patch).eq('id', id));
+  unwrap(await db.from('favorite_links').update(patch).eq('id', id));
   const updated = await getLinkOr404(db, id);
   return c.json({ link: mapLinkRow(updated) });
 });
@@ -459,7 +459,7 @@ app.delete('/links/:id', async (c) => {
   await requireAuth(c, c.env, db);
   const id = c.req.param('id');
   const existing = await getLinkOr404(db, id);
-  unwrap(await db.from('links').delete().eq('id', id));
+  unwrap(await db.from('favorite_links').delete().eq('id', id));
   await deleteLinkBlobsIfUnreferenced(db, [mapLinkRow(existing)]);
   return c.json({ success: true });
 });
@@ -480,7 +480,7 @@ app.post('/categories', async (c) => {
     created_at: now,
     updated_at: now,
   };
-  unwrap(await db.from('categories').insert(row));
+  unwrap(await db.from('favorite_categories').insert(row));
   return c.json({ category: mapCategoryRow(row) }, 201);
 });
 
@@ -515,7 +515,7 @@ app.patch('/categories/:id', async (c) => {
   if (Object.prototype.hasOwnProperty.call(body, 'weight')) patch.weight = body.weight;
   if (body.clearPassword) patch.password_hash = null;
   else if (body.password) patch.password_hash = await hashPassword(body.password);
-  unwrap(await db.from('categories').update(patch).eq('id', id));
+  unwrap(await db.from('favorite_categories').update(patch).eq('id', id));
   const updated = await getCategoryOr404(db, id);
   return c.json({ category: mapCategoryRow(updated) });
 });
@@ -524,7 +524,7 @@ app.delete('/categories/:id', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db);
   const id = c.req.param('id');
-  const result = await rpc(db, 'delete_category_cascade', { p_category_id: id });
+  const result = await rpc(db, 'favorite_delete_category_cascade', { p_category_id: id });
   return c.json({ success: true, result });
 });
 
@@ -546,8 +546,8 @@ app.put('/categories', async (c) => {
     else if (item.password) row.passwordHash = await hashPassword(item.password);
     payload.push(row);
   }
-  await rpc(db, 'sync_categories', { p_categories: payload });
-  const rows = unwrap(await db.from('categories').select('*').order('weight', { ascending: true })) || [];
+  await rpc(db, 'favorite_sync_categories', { p_categories: payload });
+  const rows = unwrap(await db.from('favorite_categories').select('*').order('weight', { ascending: true })) || [];
   return c.json({ categories: rows.map((row) => mapCategoryRow(row)) });
 });
 
@@ -577,7 +577,7 @@ app.post('/navigation/replace', async (c) => {
   const body = replaceNavigationSchema.parse(await readJson(c));
   const normalized = normalizeReplaceNavigation(body);
   const oldRows = unwrap(
-    await db.from('links').select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url'),
+    await db.from('favorite_links').select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url'),
   ) || [];
   const oldIcons = new Set();
   for (const row of oldRows) {
@@ -585,7 +585,7 @@ app.post('/navigation/replace', async (c) => {
       if (typeof value === 'string' && value.startsWith('/api/favicon?key=')) oldIcons.add(value);
     }
   }
-  const result = await rpc(db, 'replace_navigation', {
+  const result = await rpc(db, 'favorite_replace_navigation', {
     p_links: normalized.links,
     p_categories: normalized.categories,
   });
@@ -668,7 +668,7 @@ app.post('/icons/cache', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db);
   const body = iconCacheBatchSchema.parse(await readJson(c));
-  const rows = unwrap(await db.from('links').select('*').in('id', body.linkIds)) || [];
+  const rows = unwrap(await db.from('favorite_links').select('*').in('id', body.linkIds)) || [];
   const limit = pLimit(4);
   const results = await Promise.all(
     rows.map((row) =>
@@ -764,7 +764,7 @@ app.post('/blob-backup', async (c) => {
 app.get('/api-keys', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db, { admin: true });
-  const rows = unwrap(await db.from('api_keys').select('*').order('created_at', { ascending: false })) || [];
+  const rows = unwrap(await db.from('favorite_api_keys').select('*').order('created_at', { ascending: false })) || [];
   return c.json({ keys: rows.map(mapApiKeyRow) });
 });
 
@@ -787,7 +787,7 @@ app.post('/api-keys', async (c) => {
     created_at: now,
     updated_at: now,
   };
-  unwrap(await db.from('api_keys').insert(row));
+  unwrap(await db.from('favorite_api_keys').insert(row));
   return c.json({ key: mapApiKeyRow(row), secret: generated.secret }, 201);
 });
 
@@ -795,9 +795,9 @@ app.delete('/api-keys/:id', async (c) => {
   const db = getDb(c.env);
   await requireAuth(c, c.env, db, { admin: true });
   const id = c.req.param('id');
-  const existing = unwrap(await db.from('api_keys').select('id').eq('id', id).maybeSingle());
+  const existing = unwrap(await db.from('favorite_api_keys').select('id').eq('id', id).maybeSingle());
   if (!existing) apiError(404, 'API_KEY_NOT_FOUND', 'API Key 不存在');
-  unwrap(await db.from('api_keys').delete().eq('id', id));
+  unwrap(await db.from('favorite_api_keys').delete().eq('id', id));
   return c.json({ success: true });
 });
 
@@ -814,7 +814,7 @@ app.post('/link', async (c) => {
     categoryId: data.categoryId ? String(data.categoryId) : 'common',
     icon: data.icon ? String(data.icon) : '',
   });
-  const categories = unwrap(await db.from('categories').select('*')) || [];
+  const categories = unwrap(await db.from('favorite_categories').select('*')) || [];
   let target = categories.find((cat) => cat.id === parsed.categoryId);
   if (!target) {
     const keywords = ['收集', '未分类', 'inbox', 'temp', 'later'];
@@ -826,7 +826,7 @@ app.post('/link', async (c) => {
   if (!target && categories.length > 0) target = categories[0];
   const categoryId = target?.id || 'common';
   const row = linkInsertRow({ ...parsed, categoryId });
-  unwrap(await db.from('links').insert(row));
+  unwrap(await db.from('favorite_links').insert(row));
   const saved = await getLinkOr404(db, row.id);
   return c.json({
     success: true,
@@ -840,7 +840,7 @@ app.delete('/link/:id', async (c) => {
   await requireApiKey(c, db, 'delete');
   const id = c.req.param('id');
   const existing = await getLinkOr404(db, id);
-  unwrap(await db.from('links').delete().eq('id', id));
+  unwrap(await db.from('favorite_links').delete().eq('id', id));
   await deleteLinkBlobsIfUnreferenced(db, [mapLinkRow(existing)]);
   return c.json({ success: true });
 });
@@ -861,16 +861,16 @@ app.get('/storage', async (c) => {
   const rows = await getSettingsMap(db);
   const publicSettings = buildPublicSettings(rows, c.env);
   if (getConfig === 'links') {
-    const linkRows = unwrap(await db.from('links').select('*')) || [];
+    const linkRows = unwrap(await db.from('favorite_links').select('*')) || [];
     const links = linkRows.map(mapLinkRow);
     return c.json(category ? links.filter((link) => link.categoryId === category) : links);
   }
   if (getConfig === 'categories') {
-    const categoryRows = unwrap(await db.from('categories').select('*').order('weight', { ascending: true })) || [];
+    const categoryRows = unwrap(await db.from('favorite_categories').select('*').order('weight', { ascending: true })) || [];
     return c.json(mapExtensionCategories(categoryRows));
   }
   if (key === 'config' || getConfig === 'true') {
-    const categoryRows = unwrap(await db.from('categories').select('*').order('weight', { ascending: true })) || [];
+    const categoryRows = unwrap(await db.from('favorite_categories').select('*').order('weight', { ascending: true })) || [];
     const payload = { ...publicSettings, categories: mapExtensionCategories(categoryRows) };
     return c.json({ ...payload, value: JSON.stringify(payload) });
   }
@@ -882,7 +882,7 @@ app.get('/storage', async (c) => {
     const value = rows[key];
     return c.json({ value: value ? JSON.stringify(value) : null });
   }
-  const categoryRows = unwrap(await db.from('categories').select('*').order('weight', { ascending: true })) || [];
+  const categoryRows = unwrap(await db.from('favorite_categories').select('*').order('weight', { ascending: true })) || [];
   const payload = { ...publicSettings, categories: mapExtensionCategories(categoryRows) };
   return c.json({ ...payload, value: JSON.stringify(payload) });
 });
@@ -896,7 +896,7 @@ app.post('/storage', async (c) => {
   if (section === 'links') {
     if (!Array.isArray(body.links)) apiError(400, 'INVALID_LINKS', 'links 必须是数组');
     const targetCategoryId = body.categoryId ? await resolveCategoryId(db, body.categoryId) : null;
-    const existingRows = unwrap(await db.from('links').select('*')) || [];
+    const existingRows = unwrap(await db.from('favorite_links').select('*')) || [];
     const existingIds = new Set(existingRows.map((row) => row.id));
     const existingUrls = new Set(
       existingRows.map((row) => {
@@ -937,7 +937,7 @@ app.post('/storage', async (c) => {
         continue;
       }
       const row = linkInsertRow({ ...parsed, categoryId });
-      unwrap(await db.from('links').insert(row));
+      unwrap(await db.from('favorite_links').insert(row));
       existingIds.add(row.id);
       existingUrls.add(urlKey);
       added += 1;

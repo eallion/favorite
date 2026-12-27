@@ -274,7 +274,7 @@ export async function issueSession(c, env, db, user, maxAgeOverride) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + maxAge * 1000);
   unwrap(
-    await db.from('sessions').insert({
+    await db.from('favorite_sessions').insert({
       id,
       user_id: user.id,
       token_hash: tokenHash,
@@ -288,7 +288,7 @@ export async function issueSession(c, env, db, user, maxAgeOverride) {
   try {
     unwrap(
       await db
-        .from('users')
+        .from('favorite_users')
         .update({ last_login_at: now.toISOString(), updated_at: now.toISOString() })
         .eq('id', user.id),
     );
@@ -311,7 +311,7 @@ export async function getAuthContext(c, env, db) {
   if (Date.now() - lastSeen > 45 * 60 * 1000) {
     try {
       await db
-        .from('sessions')
+        .from('favorite_sessions')
         .update({ last_seen_at: new Date().toISOString() })
         .eq('id', session.id);
     } catch {
@@ -376,7 +376,7 @@ export async function createAuthChallenge(db, { userId = null, purpose, challeng
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
   unwrap(
-    await db.from('auth_challenges').insert({
+    await db.from('favorite_auth_challenges').insert({
       id,
       user_id: userId,
       purpose,
@@ -391,7 +391,7 @@ export async function createAuthChallenge(db, { userId = null, purpose, challeng
 
 export async function consumeAuthChallenge(db, id, purpose, tokenHash = null) {
   if (!id) apiError(400, 'CHALLENGE_MISSING', '缺少认证挑战');
-  const row = await rpc(db, 'consume_auth_challenge', {
+  const row = await rpc(db, 'favorite_consume_auth_challenge', {
     p_id: id,
     p_token_hash: tokenHash,
     p_purpose: purpose,
@@ -437,14 +437,14 @@ export async function verifyTOTPCode(db, env, user, userTotpRow, code) {
   const delta = totp.validate({ token, window: 1 });
   if (delta === null) return false;
   const step = totp.counter() + delta;
-  const result = await rpc(db, 'consume_totp_step', { p_user_id: user.id, p_step: step });
+  const result = await rpc(db, 'favorite_consume_totp_step', { p_user_id: user.id, p_step: step });
   return Boolean(result?.ok);
 }
 
 export async function maybeCleanup(db) {
   if (Math.random() > 0.05) return;
   try {
-    await rpc(db, 'cleanup_expired_auth_data', {});
+    await rpc(db, 'favorite_cleanup_expired_auth_data', {});
   } catch {
     // Cleanup is opportunistic; never fail request.
   }
@@ -471,14 +471,14 @@ export function userRowFromDb(row) {
 
 export async function getTotpRow(db, userId) {
   return unwrap(
-    await db.from('user_totp').select('*').eq('user_id', userId).maybeSingle(),
+    await db.from('favorite_user_totp').select('*').eq('user_id', userId).maybeSingle(),
   );
 }
 
 export async function getWebAuthnCredentialById(db, credentialId) {
   return unwrap(
     await db
-      .from('webauthn_credentials')
+      .from('favorite_webauthn_credentials')
       .select('*')
       .eq('id', credentialId)
       .maybeSingle(),
@@ -488,7 +488,7 @@ export async function getWebAuthnCredentialById(db, credentialId) {
 export async function listWebAuthnCredentials(db, userId) {
   const rows = unwrap(
     await db
-      .from('webauthn_credentials')
+      .from('favorite_webauthn_credentials')
       .select('*')
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
@@ -543,7 +543,7 @@ export async function verifyPasskeyRegistration({
       ? response.response.transports
       : [];
   unwrap(
-    await db.from('webauthn_credentials').insert({
+    await db.from('favorite_webauthn_credentials').insert({
       id,
       user_id: user.id,
       public_key: publicKey,
@@ -589,7 +589,7 @@ export async function verifyPasskeyAuthentication({ c, env, db, challengeId, res
   }
   unwrap(
     await db
-      .from('webauthn_credentials')
+      .from('favorite_webauthn_credentials')
       .update({
         counter: newCounter > oldCounter ? newCounter : oldCounter,
         last_used_at: new Date().toISOString(),

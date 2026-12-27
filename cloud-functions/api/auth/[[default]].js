@@ -136,7 +136,7 @@ app.post('/setup', async (c) => {
   }
   if (await hasUsers(db)) apiError(409, 'INITIAL_SETUP_COMPLETE', '系统已完成初始化');
   const passwordHash = await hashPassword(body.password);
-  const result = await rpc(db, 'setup_initial_admin', {
+  const result = await rpc(db, 'favorite_setup_initial_admin', {
     p_id: crypto.randomUUID(),
     p_username: body.username.toLowerCase(),
     p_display_name: body.displayName || body.username,
@@ -157,7 +157,7 @@ app.post('/login', async (c) => {
     apiError(429, 'RATE_LIMITED', '登录尝试过于频繁，请稍后再试');
   }
   const user = unwrap(
-    await db.from('users').select('*').eq('username', username).maybeSingle(),
+    await db.from('favorite_users').select('*').eq('username', username).maybeSingle(),
   );
   let ok = false;
   if (user && user.is_active) {
@@ -215,7 +215,7 @@ app.post('/login/totp', async (c) => {
   }
   if (!ok) {
     const codeHash = hashRecoveryCode(env, body.code);
-    const consumed = await rpc(db, 'consume_recovery_code', {
+    const consumed = await rpc(db, 'favorite_consume_recovery_code', {
       p_user_id: user.id,
       p_code_hash: codeHash,
     });
@@ -245,7 +245,7 @@ app.post('/webauthn/login/options', async (c) => {
   let allowCredentials;
   if (body.username) {
     const user = unwrap(
-      await db.from('users').select('*').eq('username', body.username.toLowerCase()).maybeSingle(),
+      await db.from('favorite_users').select('*').eq('username', body.username.toLowerCase()).maybeSingle(),
     );
     if (user?.is_active) {
       const creds = await listWebAuthnCredentials(db, user.id);
@@ -298,7 +298,7 @@ app.post('/logout', async (c) => {
   if (token) {
     try {
       await db
-        .from('sessions')
+        .from('favorite_sessions')
         .update({ revoked_at: new Date().toISOString() })
         .eq('token_hash', crypto.createHash('sha256').update(token).digest('hex'))
         .then((res) => unwrap(res));
@@ -348,7 +348,7 @@ app.post('/password', async (c) => {
     apiError(403, 'CURRENT_PASSWORD_INVALID', '当前密码错误');
   }
   const hash = await hashPassword(body.newPassword);
-  await rpc(db, 'change_current_password', {
+  await rpc(db, 'favorite_change_current_password', {
     p_user_id: ctx.user.id,
     p_current_session_id: ctx.session.id,
     p_password_hash: hash,
@@ -399,7 +399,7 @@ app.post('/totp/enable', async (c) => {
   const step = totp.counter() + delta;
   const now = new Date().toISOString();
   unwrap(
-    await db.from('user_totp').upsert({
+    await db.from('favorite_user_totp').upsert({
       user_id: ctx.user.id,
       secret_ciphertext: flow.ciphertext,
       secret_nonce: flow.nonce,
@@ -410,7 +410,7 @@ app.post('/totp/enable', async (c) => {
     }),
   );
   const { codes, hashes } = generateRecoveryCodes(c.env);
-  await rpc(db, 'replace_recovery_codes', {
+  await rpc(db, 'favorite_replace_recovery_codes', {
     p_user_id: ctx.user.id,
     p_hashes: hashes,
   });
@@ -435,11 +435,11 @@ app.post('/totp/disable', async (c) => {
     await recordAttempt(db, 'totp_disable', ctx.user.id, ipHash);
     apiError(403, 'TOTP_VERIFY_FAILED', '密码或 TOTP 验证码错误');
   }
-  unwrap(await db.from('user_totp').delete().eq('user_id', ctx.user.id));
-  unwrap(await db.from('user_recovery_codes').delete().eq('user_id', ctx.user.id));
+  unwrap(await db.from('favorite_user_totp').delete().eq('user_id', ctx.user.id));
+  unwrap(await db.from('favorite_user_recovery_codes').delete().eq('user_id', ctx.user.id));
   unwrap(
     await db
-      .from('sessions')
+      .from('favorite_sessions')
       .update({ revoked_at: new Date().toISOString() })
       .eq('user_id', ctx.user.id)
       .neq('id', ctx.session.id)
@@ -461,7 +461,7 @@ app.post('/totp/recovery-codes', async (c) => {
   const body = reauthSchema.parse(await readJson(c));
   await assertReauthPassword(db, ctx.user, body.password, getClientIpHash(c));
   const { codes, hashes } = generateRecoveryCodes(c.env);
-  await rpc(db, 'replace_recovery_codes', {
+  await rpc(db, 'favorite_replace_recovery_codes', {
     p_user_id: ctx.user.id,
     p_hashes: hashes,
   });
@@ -538,16 +538,16 @@ app.delete('/webauthn/credentials/:id', async (c) => {
   const id = c.req.param('id');
   const existing = unwrap(
     await db
-      .from('webauthn_credentials')
+      .from('favorite_webauthn_credentials')
       .select('id,user_id')
       .eq('id', id)
       .maybeSingle(),
   );
   if (!existing || existing.user_id !== ctx.user.id) apiError(404, 'PASSKEY_NOT_FOUND', 'Passkey 不存在');
-  unwrap(await db.from('webauthn_credentials').delete().eq('id', id));
+  unwrap(await db.from('favorite_webauthn_credentials').delete().eq('id', id));
   unwrap(
     await db
-      .from('sessions')
+      .from('favorite_sessions')
       .update({ revoked_at: new Date().toISOString() })
       .eq('user_id', ctx.user.id)
       .neq('id', ctx.session.id)
@@ -563,7 +563,7 @@ app.get('/accounts', async (c) => {
     return c.json({ accounts: [publicAccount(ctx.user)] });
   }
   const rows = unwrap(
-    await db.from('users').select('*').order('created_at', { ascending: true }),
+    await db.from('favorite_users').select('*').order('created_at', { ascending: true }),
   );
   return c.json({ accounts: (rows || []).map(publicAccount) });
 });
@@ -573,7 +573,7 @@ app.post('/accounts', async (c) => {
   const ctx = await requireAuth(c, c.env, db, { admin: true });
   const body = accountCreateSchema.parse(await readJson(c));
   const hash = await hashPassword(body.password);
-  const result = await rpc(db, 'create_account', {
+  const result = await rpc(db, 'favorite_create_account', {
     p_actor_id: ctx.user.id,
     p_username: body.username.toLowerCase(),
     p_display_name: body.displayName || body.username,
@@ -600,11 +600,11 @@ app.patch('/accounts/:id', async (c) => {
     const patch = { updated_at: new Date().toISOString() };
     if (body.displayName !== undefined) patch.display_name = body.displayName;
     if (body.avatarUrl !== undefined) patch.avatar_url = body.avatarUrl;
-    unwrap(await db.from('users').update(patch).eq('id', id));
+    unwrap(await db.from('favorite_users').update(patch).eq('id', id));
     const updated = await getUserById(db, id);
     return c.json({ account: publicAccount(updated) });
   }
-  await rpc(db, 'update_account_admin', {
+  await rpc(db, 'favorite_update_account_admin', {
     p_actor_id: ctx.user.id,
     p_target_id: id,
     p_display_name: body.displayName ?? target.display_name,
@@ -614,7 +614,7 @@ app.patch('/accounts/:id', async (c) => {
   if (body.avatarUrl !== undefined) {
     unwrap(
       await db
-        .from('users')
+        .from('favorite_users')
         .update({ avatar_url: body.avatarUrl, updated_at: new Date().toISOString() })
         .eq('id', id),
     );
@@ -629,7 +629,7 @@ app.post('/accounts/:id/reset-password', async (c) => {
   const id = c.req.param('id');
   const temporaryPassword = generateTemporaryPassword();
   const hash = await hashPassword(temporaryPassword);
-  await rpc(db, 'reset_account_credentials', {
+  await rpc(db, 'favorite_reset_account_credentials', {
     p_actor_id: ctx.user.id,
     p_target_id: id,
     p_password_hash: hash,
@@ -643,7 +643,7 @@ app.post('/accounts/:id/reset-factors', async (c) => {
   const db = getDb(c.env);
   const ctx = await requireAuth(c, c.env, db, { admin: true });
   const id = c.req.param('id');
-  await rpc(db, 'reset_account_factors', {
+  await rpc(db, 'favorite_reset_account_factors', {
     p_actor_id: ctx.user.id,
     p_target_id: id,
   });
@@ -654,7 +654,7 @@ app.delete('/accounts/:id', async (c) => {
   const db = getDb(c.env);
   const ctx = await requireAuth(c, c.env, db, { admin: true });
   const id = c.req.param('id');
-  await rpc(db, 'delete_account', {
+  await rpc(db, 'favorite_delete_account', {
     p_actor_id: ctx.user.id,
     p_target_id: id,
   });

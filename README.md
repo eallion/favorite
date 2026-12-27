@@ -105,8 +105,10 @@
 
 1. 在控制台进入「存储 → PostgreSQL」，创建数据库。
 2. 地域选择广州（`ap-guangzhou`，创建后不可修改）。
-3. 进入数据库详情 →「项目绑定」，选择本项目，变量前缀保持默认 `MY_PG`，点击绑定。
-4. 绑定完成后重新部署一次，平台会注入 `MY_PG_URL`、`MY_PG_PUBLISHABLE_KEY`、`MY_PG_SECRET_KEY`。
+3. 进入数据库详情 →「项目绑定」，选择本项目，变量前缀填写 `FAVORITE`，点击绑定。
+4. 绑定完成后重新部署一次，平台会注入 `FAVORITE_URL`、`FAVORITE_PUBLISHABLE_KEY`、`FAVORITE_SECRET_KEY`。
+
+> 本项目所有数据库对象统一使用 `favorite_` 前缀（表、函数、索引、序列、触发器），以支持与其他项目共用一个 PostgreSQL。修改前缀时必须同步修改 `db/migrations/`、云函数、`scripts/seed.mjs` 与文档。
 
 `edgeone.json` 已声明：
 
@@ -122,7 +124,7 @@
 
 部署时会自动按顺序执行 `db/migrations/` 下的幂等 SQL：
 
-- `0001_init.sql`：初始化表、索引、RLS、目录版本触发器与服务端 RPC
+- `0001_init.sql`：初始化 `favorite_` 前缀表、索引、RLS、目录版本触发器与服务端 RPC
 - `0002_user_avatar.sql`：账号头像字段
 - `0003_link_hidden_health_count.sql`：链接隐藏字段、连续死链计数与相关 RPC 更新
 - `0004_api_keys.sql`：扩展 API Key 表、权限字段与 RLS
@@ -156,7 +158,7 @@
 | `CRON_SECRET` | 外部调用 `/api/cron/dead-link-check` 时的校验密钥；EdgeOne 定时任务本身不需要 | 按需 |
 | `BLOB_BACKUP_STORE` | 默认备份存储名称，未设置时使用 `favorite-backups` | 按需 |
 
-`MY_PG_URL`、`MY_PG_PUBLISHABLE_KEY`、`MY_PG_SECRET_KEY` 由 PostgreSQL 绑定自动注入，不需要手动填写。浏览器扩展使用的 API Key 不再通过环境变量配置，而是在站点「设置 → 账号与安全 → API Key」中创建和管理。
+`FAVORITE_URL`、`FAVORITE_PUBLISHABLE_KEY`、`FAVORITE_SECRET_KEY` 由 PostgreSQL 绑定自动注入，不需要手动填写。浏览器扩展使用的 API Key 不再通过环境变量配置，而是在站点「设置 → 账号与安全 → API Key」中创建和管理。
 
 生成随机密钥示例：
 
@@ -182,8 +184,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 先在本地 `.env.local`（已被 `.gitignore` 忽略，不要提交）中配置数据库连接变量，可从控制台数据库绑定信息或 `makers env pull -f .env.local` 获取：
 
 ```bash
-MY_PG_URL=...
-MY_PG_SECRET_KEY=...
+FAVORITE_URL=...
+FAVORITE_SECRET_KEY=...
 ```
 
 然后执行：
@@ -457,7 +459,7 @@ makers dev -n <project-name>
 ## ❓ 常见问题
 
 **部署后接口返回 503，提示环境变量未配置？**
-检查 `COOKIE_SECRET`、`APP_ORIGIN`、`DEV_ADMIN_TOKEN` 等变量是否在「生产」环境配置，并在修改后重新部署。`MY_PG_URL` / `MY_PG_SECRET_KEY` 需要先完成 PostgreSQL 绑定并重新部署。
+检查 `COOKIE_SECRET`、`APP_ORIGIN`、`DEV_ADMIN_TOKEN` 等变量是否在「生产」环境配置，并在修改后重新部署。`FAVORITE_URL` / `FAVORITE_SECRET_KEY` 需要先完成 PostgreSQL 绑定并重新部署。
 
 **Passkey 无法注册或登录？**
 确认 `APP_ORIGIN` 与浏览器实际访问地址完全一致（协议、域名、端口），生产环境使用 HTTPS；域名变更后需要重新注册 Passkey。
@@ -477,7 +479,7 @@ makers dev -n <project-name>
 **EdgeOne 备份提示存储名称冲突？**
 备份存储不能使用 `favicons`，请使用其他名称，例如 `favorite-backups`。
 
-**种子脚本提示缺少 `MY_PG_URL` / `MY_PG_SECRET_KEY`？**
+**种子脚本提示缺少 `FAVORITE_URL` / `FAVORITE_SECRET_KEY`？**
 在本地 `.env.local` 中配置数据库连接变量，或通过 `makers env pull -f .env.local` 拉取后再执行 `pnpm seed`。
 
 **浏览器扩展调用失败？**

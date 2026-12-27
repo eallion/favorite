@@ -11,7 +11,7 @@ import { getSetting, mapLinkRow, rpc, unwrap } from './_db.js';
 
 export async function getFaviconCacheRow(db, domain) {
   return unwrap(
-    await db.from('favicon_cache').select('*').eq('domain', domain).maybeSingle(),
+    await db.from('favorite_favicon_cache').select('*').eq('domain', domain).maybeSingle(),
   );
 }
 
@@ -56,14 +56,14 @@ export async function cacheIconForLink(db, link, { force = false, iconSource = n
   const oldKey = extractBlobKeyFromUrl(link.icon);
   unwrap(
     await db
-      .from('links')
+      .from('favorite_links')
       .update({ icon: storedBlob.url, updated_at: new Date().toISOString() })
       .eq('id', link.id),
   );
   if (oldKey && oldKey !== storedBlob.key) {
     await cleanupBlobKeyIfUnreferenced(db, oldKey).catch(() => {});
   }
-  const updated = unwrap(await db.from('links').select('*').eq('id', link.id).maybeSingle());
+  const updated = unwrap(await db.from('favorite_links').select('*').eq('id', link.id).maybeSingle());
   return { link: mapLinkRow(updated), skipped: null, cached: true, key: storedBlob.key };
 }
 
@@ -107,11 +107,11 @@ export async function cleanupBlobKeyIfUnreferenced(db, key) {
 export async function isBlobKeyReferenced(db, key) {
   if (!key) return true;
   const cacheRow = unwrap(
-    await db.from('favicon_cache').select('domain').eq('blob_key', key).limit(1),
+    await db.from('favorite_favicon_cache').select('domain').eq('blob_key', key).limit(1),
   );
   if (Array.isArray(cacheRow) && cacheRow.length > 0) return true;
 
-  const users = unwrap(await db.from('users').select('avatar_url'));
+  const users = unwrap(await db.from('favorite_users').select('avatar_url'));
   if (Array.isArray(users)) {
     for (const row of users) {
       if (extractBlobKeyFromUrl(row.avatar_url) === key) return true;
@@ -120,7 +120,7 @@ export async function isBlobKeyReferenced(db, key) {
 
   const links = unwrap(
     await db
-      .from('links')
+      .from('favorite_links')
       .select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url'),
   );
   if (Array.isArray(links)) {
@@ -130,7 +130,7 @@ export async function isBlobKeyReferenced(db, key) {
       }
     }
   }
-  const settings = unwrap(await db.from('settings').select('value'));
+  const settings = unwrap(await db.from('favorite_settings').select('value'));
   if (Array.isArray(settings)) {
     const needle = `/api/favicon?key=${encodeURIComponent(key)}`;
     const rawNeedle = key;
@@ -187,18 +187,18 @@ function collectKeysFromValue(value, keys) {
 
 async function collectReferencedBlobKeys(db) {
   const keys = new Set();
-  const cacheRows = unwrap(await db.from('favicon_cache').select('blob_key')) || [];
+  const cacheRows = unwrap(await db.from('favorite_favicon_cache').select('blob_key')) || [];
   for (const row of cacheRows) {
     if (row.blob_key) keys.add(row.blob_key);
   }
-  const users = unwrap(await db.from('users').select('avatar_url')) || [];
+  const users = unwrap(await db.from('favorite_users').select('avatar_url')) || [];
   for (const row of users) {
     const key = extractBlobKeyFromUrl(row.avatar_url);
     if (key) keys.add(key);
   }
   const links = unwrap(
     await db
-      .from('links')
+      .from('favorite_links')
       .select('icon,custom_icon_url,edgeone_blob_url,cloudflare_r2_url'),
   );
   if (Array.isArray(links)) {
@@ -209,7 +209,7 @@ async function collectReferencedBlobKeys(db) {
       }
     }
   }
-  const settings = unwrap(await db.from('settings').select('value'));
+  const settings = unwrap(await db.from('favorite_settings').select('value'));
   if (Array.isArray(settings)) {
     for (const row of settings) collectKeysFromValue(row.value, keys);
   }
@@ -264,7 +264,7 @@ export async function cleanupUnusedBlobs(db) {
       failedBlobs.push({ key: blob.key, error: error?.message || '删除失败' });
     }
   }
-  const cacheRows = unwrap(await db.from('favicon_cache').select('domain,blob_key')) || [];
+  const cacheRows = unwrap(await db.from('favorite_favicon_cache').select('domain,blob_key')) || [];
   const staleDomains = [];
   for (const row of cacheRows) {
     if (!existingKeys.has(row.blob_key) || deletedKeys.has(row.blob_key)) {
@@ -272,7 +272,7 @@ export async function cleanupUnusedBlobs(db) {
     }
   }
   if (staleDomains.length > 0) {
-    unwrap(await db.from('favicon_cache').delete().in('domain', staleDomains));
+    unwrap(await db.from('favorite_favicon_cache').delete().in('domain', staleDomains));
   }
   return {
     deletedBlobs,
@@ -315,7 +315,7 @@ export async function cleanupGlobalStorage(db, env = {}) {
 
   const [blobResult, pgResult, kvResult] = await Promise.allSettled([
     cleanupUnusedBlobs(db),
-    rpc(db, 'cleanup_expired_auth_data', {}),
+    rpc(db, 'favorite_cleanup_expired_auth_data', {}),
     cleanupLegacyKv(env),
   ]);
 

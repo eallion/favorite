@@ -40,8 +40,8 @@ async function handleCatalog(context) {
   }
 
   const [linkRows, categoryRows, settingsRows] = await Promise.all([
-    db.from('links').select('*'),
-    db.from('categories').select('*').order('weight', { ascending: true }),
+    db.from('favorite_links').select('*'),
+    db.from('favorite_categories').select('*').order('weight', { ascending: true }),
     getSettingsMap(db),
   ]);
   const links = (unwrap(linkRows) || []).map(mapLinkRow);

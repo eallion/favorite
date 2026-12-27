@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Cloud, Download, Upload, CheckCircle2, AlertCircle, RefreshCw, Save, FolderUp, Trash2, History } from 'lucide-react';
+import { X, Cloud, Download, Upload, CheckCircle2, AlertCircle, RefreshCw, Save, FolderUp, Trash2, History, HardDrive } from 'lucide-react';
 import { Category, LinkItem, WebDavConfig, BlobBackupConfig, SearchConfig, AIConfig } from '../types';
 import { checkWebDavConnection, uploadBackup, downloadBackup, type BackupPayload } from '../services/webDavService';
 import { checkBlobBackupConnection, uploadBlobBackup, downloadBlobBackup, listBlobBackups, deleteBlobBackup, type BlobBackupVersion } from '../services/blobBackupService';
@@ -28,6 +28,11 @@ function formatBackupTime(value?: string | null) {
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('zh-CN', { hour12: false });
 }
+
+const actionSecondaryClass =
+  'px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:border-blue-500 text-slate-700 dark:text-slate-200 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none';
+const actionPrimaryClass =
+  'px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none';
 
 interface BackupModalProps {
   isOpen: boolean;
@@ -545,11 +550,17 @@ const BackupModal: React.FC<BackupModalProps> = ({
 
         <div className={embedded ? 'p-0 space-y-6' : 'flex-1 overflow-y-auto p-6 space-y-8'}>
             
-            {/* Section 1: WebDAV Configuration */}
-            <section className="space-y-4">
-                <div className="flex items-center justify-between">
-                    <h4 className="font-medium text-slate-800 dark:text-slate-200">WebDAV 设置 (坚果云/<a href="https://infini-cloud.net/en/modules/mypage/usage/" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:text-blue-600 underline">InfiniCloud</a>等)</h4>
-                    <label className="flex items-center gap-2 cursor-pointer">
+            {/* Section 1: WebDAV Backup */}
+            <section className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-blue-900/10 p-4 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <h4 className="font-medium text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                            <Cloud size={16} className="text-blue-500 shrink-0" />
+                            <span>WebDAV 设置 (坚果云/<a href="https://infini-cloud.net/en/modules/mypage/usage/" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:text-blue-600 underline">InfiniCloud</a>等)</span>
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-1">通过 WebDAV 服务同步备份文件</p>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer shrink-0">
                         <input 
                             type="checkbox" 
                             checked={config.enabled}
@@ -591,6 +602,7 @@ const BackupModal: React.FC<BackupModalProps> = ({
                     
                     <div className="flex items-center gap-3 pt-2">
                         <button 
+                            type="button"
                             onClick={handleTestConnection}
                             disabled={isTesting}
                             className="px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-md transition-colors"
@@ -598,6 +610,7 @@ const BackupModal: React.FC<BackupModalProps> = ({
                             {isTesting ? '连接中...' : '测试连接'}
                         </button>
                         <button 
+                            type="button"
                             onClick={handleSaveConfig}
                             className="px-3 py-1.5 text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
                         >
@@ -607,33 +620,30 @@ const BackupModal: React.FC<BackupModalProps> = ({
                         {testResult === 'fail' && <span className="text-xs text-red-500 flex items-center gap-1"><AlertCircle size={12}/> 连接失败</span>}
                     </div>
                 </div>
-            </section>
 
-            <hr className="border-slate-200 dark:border-slate-700" />
-
-            {/* Section 2: Sync Actions */}
-            <section className="space-y-4">
-                <h4 className="font-medium text-slate-800 dark:text-slate-200">云端同步操作</h4>
-                <div className="grid grid-cols-2 gap-4">
-                    <button 
-                        onClick={handleBackupToCloud}
-                        disabled={!config.enabled}
-                        className="flex flex-col items-center justify-center p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed group"
-                    >
-                        <Upload className="w-8 h-8 text-blue-500 mb-2 group-hover:-translate-y-1 transition-transform" />
-                        <span className="text-sm font-medium dark:text-white">上传备份到 WebDAV</span>
-                        <span className="text-xs text-slate-500 mt-1">覆盖云端数据</span>
-                    </button>
-
-                    <button 
-                        onClick={handleRestoreFromCloud}
-                        disabled={!config.enabled}
-                        className="flex flex-col items-center justify-center p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed group"
-                    >
-                        <Download className="w-8 h-8 text-purple-500 mb-2 group-hover:-translate-y-1 transition-transform" />
-                        <span className="text-sm font-medium dark:text-white">从 WebDAV 恢复</span>
-                        <span className="text-xs text-slate-500 mt-1">覆盖本地数据</span>
-                    </button>
+                <div className="p-4 rounded-xl bg-white/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="min-w-0">
+                        <h5 className="text-sm font-medium dark:text-slate-200">WebDAV 备份</h5>
+                        <p className="text-xs text-slate-500 mt-1">上传或恢复 WebDAV 备份</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={handleBackupToCloud}
+                            disabled={!config.enabled}
+                            className={actionSecondaryClass}
+                        >
+                            <Upload size={15} /> 上传备份到 WebDAV
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleRestoreFromCloud}
+                            disabled={!config.enabled}
+                            className={actionPrimaryClass}
+                        >
+                            <Download size={15} /> 从 WebDAV 恢复
+                        </button>
+                    </div>
                 </div>
                 
                 {syncStatus !== 'idle' && (
@@ -649,10 +659,16 @@ const BackupModal: React.FC<BackupModalProps> = ({
 
             <hr className="border-slate-200 dark:border-slate-700" />
 
-            {/* Section 3: EdgeOne Makers Blob Backup */}
-            <section className="space-y-4">
+            {/* Section 2: EdgeOne Makers Blob Backup */}
+            <section className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-900/10 p-4 space-y-4">
                 <div className="flex items-center justify-between gap-3">
-                    <h4 className="font-medium text-slate-800 dark:text-slate-200">EdgeOne Makers 存储备份</h4>
+                    <div className="min-w-0">
+                        <h4 className="font-medium text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                            <HardDrive size={16} className="text-indigo-500 shrink-0" />
+                            EdgeOne Makers 存储备份
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-1">通过 EdgeOne Makers Blob 保存版本化备份</p>
+                    </div>
                     <label className="flex items-center gap-2 cursor-pointer shrink-0">
                         <input
                             type="checkbox"
@@ -694,6 +710,7 @@ const BackupModal: React.FC<BackupModalProps> = ({
 
                     <div className="flex items-center gap-3 pt-1">
                         <button
+                            type="button"
                             onClick={handleTestBlobConnection}
                             disabled={isBlobTesting}
                             className="px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-md transition-colors"
@@ -701,6 +718,7 @@ const BackupModal: React.FC<BackupModalProps> = ({
                             {isBlobTesting ? '连接中...' : '测试连接'}
                         </button>
                         <button
+                            type="button"
                             onClick={handleSaveBlobConfig}
                             className="px-3 py-1.5 text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
                         >
@@ -709,104 +727,110 @@ const BackupModal: React.FC<BackupModalProps> = ({
                         {blobTestResult === 'success' && <span className="text-xs text-green-500 flex items-center gap-1"><CheckCircle2 size={12}/> 连接成功</span>}
                         {blobTestResult === 'fail' && <span className="text-xs text-red-500 flex items-center gap-1"><AlertCircle size={12}/> 连接失败</span>}
                     </div>
+                </div>
 
-                    <div className="grid grid-cols-2 gap-4 pt-2">
+                <div className="p-4 rounded-xl bg-white/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="min-w-0">
+                        <h5 className="text-sm font-medium dark:text-slate-200">EdgeOne 备份</h5>
+                        <p className="text-xs text-slate-500 mt-1">上传或恢复备份</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
                         <button
+                            type="button"
                             onClick={handleBackupToBlob}
                             disabled={!blobConfig.enabled}
-                            className="flex flex-col items-center justify-center p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed group"
+                            className={actionSecondaryClass}
                         >
-                            <Upload className="w-8 h-8 text-blue-500 mb-2 group-hover:-translate-y-1 transition-transform" />
-                            <span className="text-sm font-medium dark:text-white">上传备份到 EdgeOne 存储</span>
-                            <span className="text-xs text-slate-500 mt-1">创建新的备份版本</span>
+                            <Upload size={15} /> 上传备份到 EdgeOne 存储
                         </button>
                         <button
+                            type="button"
                             onClick={() => void handleRestoreFromBlob()}
                             disabled={!blobConfig.enabled}
-                            className="flex flex-col items-center justify-center p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed group"
+                            className={actionPrimaryClass}
                         >
-                            <Download className="w-8 h-8 text-purple-500 mb-2 group-hover:-translate-y-1 transition-transform" />
-                            <span className="text-sm font-medium dark:text-white">从 EdgeOne 存储恢复</span>
-                            <span className="text-xs text-slate-500 mt-1">恢复最新版本</span>
+                            <Download size={15} /> 从 EdgeOne 存储恢复
                         </button>
                     </div>
+                </div>
 
-                    {blobSyncStatus !== 'idle' && (
-                        <div className={`text-sm text-center p-2 rounded ${
-                            blobSyncStatus === 'success' ? 'bg-green-50 text-green-600 dark:bg-green-900/20' :
-                            blobSyncStatus === 'error' ? 'bg-red-50 text-red-600 dark:bg-red-900/20' :
-                            'bg-blue-50 text-blue-600 dark:bg-blue-900/20'
-                        }`}>
-                            {blobStatusMsg}
+                {blobSyncStatus !== 'idle' && (
+                    <div className={`text-sm text-center p-2 rounded ${
+                        blobSyncStatus === 'success' ? 'bg-green-50 text-green-600 dark:bg-green-900/20' :
+                        blobSyncStatus === 'error' ? 'bg-red-50 text-red-600 dark:bg-red-900/20' :
+                        'bg-blue-50 text-blue-600 dark:bg-blue-900/20'
+                    }`}>
+                        {blobStatusMsg}
+                    </div>
+                )}
+
+                <div className={`space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700 ${!blobConfig.enabled ? 'opacity-50 pointer-events-none' : ''}`}>
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                            <History size={13} /> 备份版本
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => void refreshBlobVersions(blobConfig)}
+                            disabled={!blobConfig.enabled || loadingBlobVersions}
+                            className="flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-blue-500 rounded transition-colors disabled:opacity-50"
+                        >
+                            <RefreshCw size={12} className={loadingBlobVersions ? 'animate-spin' : ''} /> 刷新
+                        </button>
+                    </div>
+                    {loadingBlobVersions ? (
+                        <p className="text-xs text-slate-400">正在读取备份列表...</p>
+                    ) : blobVersionsError ? (
+                        <p className="text-xs text-red-500">{blobVersionsError}</p>
+                    ) : blobVersions.length === 0 ? (
+                        <p className="text-xs text-slate-400">暂无备份版本</p>
+                    ) : (
+                        <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                            {blobVersions.map((version) => (
+                                <div
+                                    key={version.id}
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/60 p-2.5"
+                                >
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+                                            {formatBackupTime(version.createdAt)}
+                                            {version.legacy && <span className="ml-1 text-[10px] text-amber-500">旧版</span>}
+                                        </p>
+                                        <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                            {formatBytes(version.size)} · {version.linkCount ?? 0} 条链接 ·{' '}
+                                            {version.includeIcons ? `含 ${version.iconCount ?? 0} 个图标` : '不含图标'}
+                                        </p>
+                                        <p className="text-[10px] font-mono text-slate-400/80 truncate">{version.id}</p>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleRestoreFromBlob(version.id)}
+                                            disabled={!blobConfig.enabled}
+                                            className="px-2 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors disabled:opacity-50"
+                                        >
+                                            恢复
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleDeleteBlobVersion(version)}
+                                            disabled={!blobConfig.enabled}
+                                            className="p-1 text-slate-400 hover:text-red-500 rounded transition-colors disabled:opacity-50"
+                                            title="删除备份版本"
+                                        >
+                                            <Trash2 size={13} />
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
                         </div>
                     )}
-
-                    <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-                                <History size={13} /> 备份版本
-                            </span>
-                            <button
-                                type="button"
-                                onClick={() => void refreshBlobVersions(blobConfig)}
-                                disabled={loadingBlobVersions}
-                                className="flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-blue-500 rounded transition-colors disabled:opacity-50"
-                            >
-                                <RefreshCw size={12} className={loadingBlobVersions ? 'animate-spin' : ''} /> 刷新
-                            </button>
-                        </div>
-                        {loadingBlobVersions ? (
-                            <p className="text-xs text-slate-400">正在读取备份列表...</p>
-                        ) : blobVersionsError ? (
-                            <p className="text-xs text-red-500">{blobVersionsError}</p>
-                        ) : blobVersions.length === 0 ? (
-                            <p className="text-xs text-slate-400">暂无备份版本</p>
-                        ) : (
-                            <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                                {blobVersions.map((version) => (
-                                    <div
-                                        key={version.id}
-                                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/60 p-2.5"
-                                    >
-                                        <div className="min-w-0">
-                                            <p className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
-                                                {formatBackupTime(version.createdAt)}
-                                                {version.legacy && <span className="ml-1 text-[10px] text-amber-500">旧版</span>}
-                                            </p>
-                                            <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-                                                {formatBytes(version.size)} · {version.linkCount ?? 0} 条链接 ·{' '}
-                                                {version.includeIcons ? `含 ${version.iconCount ?? 0} 个图标` : '不含图标'}
-                                            </p>
-                                            <p className="text-[10px] font-mono text-slate-400/80 truncate">{version.id}</p>
-                                        </div>
-                                        <div className="flex items-center gap-1 shrink-0">
-                                            <button
-                                                type="button"
-                                                onClick={() => void handleRestoreFromBlob(version.id)}
-                                                className="px-2 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                                            >
-                                                恢复
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => void handleDeleteBlobVersion(version)}
-                                                className="p-1 text-slate-400 hover:text-red-500 rounded transition-colors"
-                                                title="删除备份版本"
-                                            >
-                                                <Trash2 size={13} />
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
                 </div>
             </section>
 
             <hr className="border-slate-200 dark:border-slate-700" />
 
-             {/* Section 4: Local Export & Import */}
+             {/* Section 3: Local Export & Import */}
              <section className="space-y-4">
                 <h4 className="font-medium text-slate-800 dark:text-slate-200">本地导出与恢复</h4>
 
@@ -818,13 +842,13 @@ const BackupModal: React.FC<BackupModalProps> = ({
                     <div className="flex items-center gap-2 shrink-0">
                         <button
                             onClick={handleExportHtml}
-                            className="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:border-blue-500 text-slate-700 dark:text-slate-200 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+                            className={actionSecondaryClass}
                         >
                             <Download size={15} /> 导出 HTML
                         </button>
                         <button
                             onClick={() => htmlFileInputRef.current?.click()}
-                            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+                            className={actionPrimaryClass}
                         >
                             <Upload size={15} /> 导入 HTML
                         </button>
@@ -839,13 +863,13 @@ const BackupModal: React.FC<BackupModalProps> = ({
                     <div className="flex items-center gap-2 shrink-0">
                         <button
                             onClick={handleExportLinksJson}
-                            className="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:border-blue-500 text-slate-700 dark:text-slate-200 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+                            className={actionSecondaryClass}
                         >
                             <Download size={15} /> 导出链接 JSON
                         </button>
                         <button
                             onClick={() => linksFileInputRef.current?.click()}
-                            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+                            className={actionPrimaryClass}
                         >
                             <Upload size={15} /> 导入链接 JSON
                         </button>
@@ -860,13 +884,13 @@ const BackupModal: React.FC<BackupModalProps> = ({
                     <div className="flex items-center gap-2 shrink-0">
                         <button
                             onClick={handleExportJson}
-                            className="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:border-blue-500 text-slate-700 dark:text-slate-200 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+                            className={actionSecondaryClass}
                         >
                             <Download size={15} /> 导出全站 JSON
                         </button>
                         <button
                             onClick={() => fileInputRef.current?.click()}
-                            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+                            className={actionPrimaryClass}
                         >
                             <FolderUp size={15} /> 导入全站 JSON
                         </button>

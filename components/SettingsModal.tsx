@@ -1841,7 +1841,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="space-y-4">
               <div className={subSectionClass}>
                 <h5 className={subSectionTitleClass}><Clock size={16} /> 登录有效期</h5>
-                <div className="flex gap-3">
+                <div className="flex items-center gap-3">
                   <input
                     type="number"
                     value={draft.website.passwordExpiry?.value || 1}
@@ -1852,7 +1852,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                       })
                     }
                     min={1}
-                    className="w-24 h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                    className="w-20 h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                   />
                   <select
                     value={draft.website.passwordExpiry?.unit || 'week'}
@@ -1862,7 +1862,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                         passwordExpiry: { ...draft.website.passwordExpiry, unit: e.target.value as any },
                       })
                     }
-                    className="flex-1 h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                    className={selectAutoClass}
                   >
                     <option value="day">天</option>
                     <option value="week">周</option>

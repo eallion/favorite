@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, X, Plus, Moon, Sun, Menu, Settings, CheckSquare, LogOut, GripVertical, Layers, ChevronDown, LogIn, Shield, UserCog, CloudCog } from 'lucide-react';
+import { Search, X, Plus, Moon, Sun, Menu, Settings, CheckSquare, LogOut, GripVertical, Layers, ChevronDown, LogIn, Shield, UserCog, CloudCog, Check, LayoutGrid, MousePointer2, Pin, type LucideIcon } from 'lucide-react';
 import { useConfigContext } from '../../contexts/ConfigContext';
 import { useAuthContext } from '../../contexts/AuthContext';
 import MastodonTicker from '../../../components/MastodonTicker';
@@ -9,6 +9,7 @@ import { SEARCH_ENGINES } from '../../constants';
 import { getCustomSearchEngines } from '../../utils/searchEngines';
 import { getNavigationNameThemeClass, getNavigationNameThemeStyle } from '../../utils/navigationThemes';
 import { SearchEngineLogo } from '../SearchEngineLogo';
+import { toast } from '../../../components/Toast';
 
 interface HeaderProps {
   searchQuery: string;
@@ -89,6 +90,39 @@ function SearchEngineOptions({
   );
 }
 
+function MenuToggleItem({
+  icon: Icon,
+  label,
+  title,
+  checked,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  title: string;
+  checked: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors ${
+        checked
+          ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20'
+          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+      }`}
+      role="menuitemcheckbox"
+      aria-checked={checked}
+      title={title}
+    >
+      <Icon size={15} className={checked ? 'text-blue-500' : 'text-slate-400'} />
+      <span className="flex-1 text-left">{label}</span>
+      {checked && <Check size={13} />}
+    </button>
+  );
+}
+
 export function Header({
   searchQuery,
   onSearchChange,
@@ -115,8 +149,25 @@ export function Header({
   visitorEngineId,
   onVisitorEngineChange,
 }: HeaderProps) {
-  const { site, darkMode, setDarkMode, viewMode, setViewMode, ticker, weather, search, showGithubLink, githubUrl } =
-    useConfigContext();
+  const {
+    site,
+    darkMode,
+    setDarkMode,
+    viewMode,
+    setViewMode,
+    ticker,
+    weather,
+    search,
+    showPinnedWebsites,
+    showCommonCategory,
+    showGithubLink,
+    githubUrl,
+    features,
+    setShowPinned,
+    setShowCommonCategory,
+    setFeatures,
+    saveAll,
+  } = useConfigContext();
   const { isAuthenticated, user } = useAuthContext();
   const [showDropdown, setShowDropdown] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -134,6 +185,42 @@ export function Header({
 
   const handleMouseLeave = () => {
     dropdownTimer.current = setTimeout(() => setShowDropdown(false), 300);
+  };
+
+  const toggleUiSetting = async (
+    key: 'showPinnedWebsites' | 'showCommonCategory',
+    setter: (value: boolean) => void,
+    current: boolean,
+  ) => {
+    const next = !current;
+    setter(next);
+    try {
+      await saveAll({
+        ui: {
+          defaultViewMode: viewMode,
+          showPinnedWebsites,
+          showCommonCategory,
+          showGithubLink,
+          githubUrl,
+          [key]: next,
+        },
+      });
+    } catch (error: any) {
+      setter(current);
+      toast.error(error?.message || '设置保存失败');
+    }
+  };
+
+  const toggleCustomContextMenu = async () => {
+    const current = features?.customContextMenuEnabled !== false;
+    const nextFeatures = { ...features, customContextMenuEnabled: !current };
+    setFeatures(nextFeatures);
+    try {
+      await saveAll({ features: nextFeatures });
+    } catch (error: any) {
+      setFeatures(features);
+      toast.error(error?.message || '设置保存失败');
+    }
   };
 
   useEffect(() => {
@@ -472,6 +559,28 @@ export function Header({
                     <span className="flex-1 text-left">批量编辑</span>
                     {isBatchEditMode && <span className="text-[10px]">已开启</span>}
                   </button>
+
+                  <MenuToggleItem
+                    icon={Pin}
+                    label="置顶区域"
+                    title="显示置顶网站区域"
+                    checked={showPinnedWebsites}
+                    onClick={() => void toggleUiSetting('showPinnedWebsites', setShowPinned, showPinnedWebsites)}
+                  />
+                  <MenuToggleItem
+                    icon={LayoutGrid}
+                    label="常用分类"
+                    title="显示常用推荐分类"
+                    checked={showCommonCategory}
+                    onClick={() => void toggleUiSetting('showCommonCategory', setShowCommonCategory, showCommonCategory)}
+                  />
+                  <MenuToggleItem
+                    icon={MousePointer2}
+                    label="右键菜单"
+                    title="显示自定义右键菜单（登录用户）"
+                    checked={features?.customContextMenuEnabled !== false}
+                    onClick={() => void toggleCustomContextMenu()}
+                  />
 
                   <div className="my-1 border-t border-slate-100 dark:border-slate-700/60" />
 

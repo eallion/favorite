@@ -6,8 +6,6 @@
 
 .edgeone/
 
-.agents/
-
 content/
 !content/blog/
 !content/go.md

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useCallback, useMemo, useState } from 'react';
+import React, { createContext, useContext, useCallback, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Category, CatalogData, LinkItem } from '../../types';
 import { CATALOG_QUERY_KEY, useCatalogQuery } from '../hooks/useCatalogQuery';
@@ -25,6 +25,17 @@ interface LinksContextValue {
 }
 
 const LinksContext = createContext<LinksContextValue | null>(null);
+
+function applyLinkPatches(
+  links: LinkItem[],
+  items: Array<Partial<LinkItem> & { id: string }>,
+): LinkItem[] {
+  const map = new Map(items.map((item) => [item.id, item]));
+  return links.map((link) => {
+    const next = map.get(link.id);
+    return next ? { ...link, ...next } : link;
+  });
+}
 
 export function LinksProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
@@ -109,20 +120,72 @@ export function LinksProvider({ children }: { children: React.ReactNode }) {
     [patchCatalog, withSyncStatus],
   );
 
+  const reorderQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const reorderStateRef = useRef({
+    pending: 0,
+    baseline: null as Map<string, LinkItem> | null,
+    failedIds: new Set<string>(),
+  });
+
   const reorderLinks = useCallback(
-    (items: Array<Partial<LinkItem> & { id: string }>) =>
-      withSyncStatus(async () => {
-        await linksApi.reorderLinks(items);
-        const map = new Map(items.map((item) => [item.id, item]));
-        patchCatalog((catalog) => ({
-          ...catalog,
-          links: catalog.links.map((link) => {
-            const next = map.get(link.id);
-            return next ? { ...link, ...next } : link;
-          }),
-        }));
-      }),
-    [patchCatalog, withSyncStatus],
+    (items: Array<Partial<LinkItem> & { id: string }>) => {
+      const state = reorderStateRef.current;
+      if (state.pending === 0) {
+        const catalog = queryClient.getQueryData<CatalogData>(CATALOG_QUERY_KEY);
+        state.baseline = catalog?.links
+          ? new Map(catalog.links.map((link) => [link.id, { ...link }]))
+          : null;
+        state.failedIds = new Set();
+      }
+      state.pending += 1;
+
+      patchCatalog((catalog) => ({
+        ...catalog,
+        links: applyLinkPatches(catalog.links, items),
+      }));
+
+      const request = reorderQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            await linksApi.reorderLinks(items);
+            if (state.baseline) {
+              for (const item of items) {
+                const previous = state.baseline.get(item.id);
+                if (previous) state.baseline.set(item.id, { ...previous, ...item });
+              }
+            }
+          } catch (error) {
+            for (const item of items) state.failedIds.add(item.id);
+            throw error;
+          }
+        });
+      reorderQueueRef.current = request.then(() => undefined, () => undefined);
+
+      return withSyncStatus(async () => {
+        try {
+          await request;
+        } finally {
+          state.pending -= 1;
+          if (state.pending === 0) {
+            if (state.baseline && state.failedIds.size > 0) {
+              const baseline = state.baseline;
+              const failedIds = state.failedIds;
+              patchCatalog((catalog) => ({
+                ...catalog,
+                links: catalog.links.map((link) => {
+                  if (!failedIds.has(link.id)) return link;
+                  return baseline.get(link.id) ?? link;
+                }),
+              }));
+            }
+            state.baseline = null;
+            state.failedIds = new Set();
+          }
+        }
+      });
+    },
+    [patchCatalog, queryClient, withSyncStatus],
   );
 
   const replaceAll = useCallback(

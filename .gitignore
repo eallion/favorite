@@ -6,6 +6,9 @@
 
 .edgeone/
 
+# Local planning docs
+PLAN.md
+
 content/
 !content/blog/
 !content/go.md

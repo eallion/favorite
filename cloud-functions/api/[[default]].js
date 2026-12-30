@@ -22,6 +22,7 @@ import {
   upsertSettings,
 } from './_shared/_db.js';
 import {
+  DEFAULT_LINK_DESCRIPTION,
   SETTINGS_KEYS,
   apiKeyCreateSchema,
   buildPublicSettings,
@@ -124,7 +125,7 @@ function linkInsertRow(body) {
     category_id: body.categoryId || 'common',
     title: body.title,
     url: body.url,
-    description: body.description || '',
+    description: body.description || DEFAULT_LINK_DESCRIPTION,
     icon: body.icon || '',
     icon_type: body.iconType || 'google',
     icon_config: body.iconConfig || {},

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const DEFAULT_LINK_DESCRIPTION = '标记美好生活';
+
 export const SETTINGS_KEYS = [
   'site',
   'website',
@@ -618,7 +620,7 @@ export const linkCreateSchema = z.object({
   categoryId: z.string().trim().min(1).max(128).optional().default('common'),
   title: z.string().trim().min(1).max(300),
   url: urlSchema,
-  description: z.string().max(2000).optional().default(''),
+  description: z.string().max(2000).optional().default(DEFAULT_LINK_DESCRIPTION),
   icon: z.string().max(4096).optional().default(''),
   iconType: z.string().max(64).optional().default('google'),
   iconConfig: z.record(z.string(), z.unknown()).optional().default({}),

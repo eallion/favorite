@@ -320,7 +320,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   return (
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[85vh]">
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[85vh]">
           <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700">
             <h3 className="text-lg font-semibold dark:text-white">
               分类管理
@@ -578,7 +578,7 @@ const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
           {/* 图标选择器 */}
           {isIconSelectorOpen && (
             <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-              <div className="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+              <div className="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-4xl max-h-[80vh] overflow-hidden flex flex-col">
                 <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-slate-700">
                   <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200">选择图标</h3>
                   <button type="button" onClick={cancelIconSelector} className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors" aria-label="关闭图标选择器">

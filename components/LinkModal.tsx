@@ -30,6 +30,8 @@ function isAutoFetchIconType(type: IconSourceType): boolean {
   return type === 'google' || type === 'faviconextractor' || type === 'upload-edgeone';
 }
 
+const DEFAULT_LINK_DESCRIPTION = '标记美好生活';
+
 const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete, categories, initialData, prefillData, aiConfig, defaultCategoryId, iconConfig, supportsUpload = true }) => {
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
@@ -195,7 +197,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
       if (source) {
         setTitle(source.title || '');
         setUrl(source.url || '');
-        setDescription(source.description || '');
+        setDescription(source.description || (initialData ? '' : DEFAULT_LINK_DESCRIPTION));
         setCategoryId(source.categoryId || defaultCategoryId || categories[0]?.id || 'common');
         setPinned(source.pinned || false);
         setIcon(source.icon || '');
@@ -244,7 +246,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
       } else {
         setTitle('');
         setUrl('');
-        setDescription('');
+        setDescription(DEFAULT_LINK_DESCRIPTION);
         setWeight(0);
         setPinnedOrder(0);
         // 如果有默认分类ID，使用它；否则使用第一个可用的分类
@@ -459,7 +461,7 @@ const LinkModal: React.FC<LinkModalProps> = ({ isOpen, onClose, onSave, onDelete
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200 dark:border-slate-700">
+      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden border border-slate-200 dark:border-slate-700">
         <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700">
           <div className="flex items-center gap-2">
             <h3 className="text-lg font-semibold dark:text-white">

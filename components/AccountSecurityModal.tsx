@@ -288,7 +288,7 @@ const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ isOpen, onC
 
   return (
     <div className={embedded ? '' : "fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"}>
-      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]"}>
+      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]"}>
         {!embedded && (
           <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700 shrink-0">
             <div>

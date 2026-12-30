@@ -473,7 +473,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
 
   return (
     <div className={embedded ? '' : "fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"}>
-      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-slate-200 dark:border-slate-700"}>
+      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-xl w-full max-w-3xl overflow-hidden border border-slate-200 dark:border-slate-700"}>
         
         {/* Header */}
         {!embedded && (

@@ -273,7 +273,7 @@ export function AccountManagerModal({ isOpen, onClose, embedded = false }: Accou
         className="hidden"
         onChange={handleAvatarFileChange}
       />
-      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]"}>
+      <div className={embedded ? '' : "bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]"}>
         {!embedded && (
           <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700 shrink-0">
             <div>

@@ -29,7 +29,19 @@
 
 - [eallion/favorite-assistant](https://github.com/eallion/favorite-assistant)（Chrome 与 Firefox 扩展合并为同一仓库）
 
-[![](screenshots/ChromeStore.png)](https://chromewebstore.google.com/detail/nepjakfedadjkpjpideoaobngonilmoi) [![](screenshots/FirefoxAddon.png)](https://addons.mozilla.org/zh-CN/firefox/addon/favorite-assistant/)
+### 安装
+
+**Chrome / Edge / Brave**
+
+Chrome 商店：
+
+[![](screenshots/ChromeStore.png)](https://chromewebstore.google.com/detail/nepjakfedadjkpjpideoaobngonilmoi)
+
+**Firefox**
+
+Firefox 附加商店：
+
+[![](screenshots/FirefoxAddon.png)](https://addons.mozilla.org/zh-CN/firefox/addon/favorite-assistant/)
 
 插件通过 `POST /api/link` 或 `/api/storage` 添加链接，使用在「设置 → 账号与安全 → API Key」中创建的 API Key，并放入扩展的“访问密码”栏，通过 `x-auth-password` 请求头校验。API Key 支持 Read / Write / Delete 权限，默认 Read + Write；`/api/storage` 同时兼容 Chrome 与 Firefox 扩展的分类读取、链接读取和保存请求。
 

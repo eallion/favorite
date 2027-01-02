@@ -27,8 +27,7 @@
 
 ## 🧩 浏览器插件
 
-- [eallion/chrome-extension-favorite](https://github.com/eallion/chrome-extension-favorite)
-- [eallion/firefox-extension-favorite](https://github.com/eallion/firefox-extension-favorite)
+- [eallion/favorite-assistant](https://github.com/eallion/favorite-assistant)（Chrome 与 Firefox 扩展合并为同一仓库）
 
 [![](screenshots/ChromeStore.png)](https://chromewebstore.google.com/detail/nepjakfedadjkpjpideoaobngonilmoi) [![](screenshots/FirefoxAddon.png)](https://addons.mozilla.org/zh-CN/firefox/addon/favorite-assistant/)
 
